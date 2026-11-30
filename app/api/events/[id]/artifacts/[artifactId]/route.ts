@@ -5,8 +5,18 @@ import { resolveForUrl } from "../../../../../../lib/storage";
 import { canDeleteArtifact } from "../../../../../../lib/event-artifacts";
 import { logUploadFailure } from "../../../../../../lib/upload-health";
 
+/* The typed word, checked here and not only in the dialog.
+ *
+ * It is not a security control — anyone who can call this can send the string —
+ * and it is not meant to be one. It is a deliberate second step for an action
+ * that removes the object from storage, and the server is the only place that
+ * can guarantee the step was taken, because this endpoint is reachable without
+ * the dialog at all (a stale tab, a script, a retried fetch). Exact and
+ * case-sensitive: "confirm" is a reflex, "CONFIRM" is a decision. */
+const CONFIRM_WORD = "CONFIRM";
+
 /**
- * Delete one artifact.
+ * Delete one artifact. Body: { confirm: "CONFIRM" }.
  *
  * Two things happen, and both matter: the row is soft-deleted, so WHO deleted
  * WHAT survives, and the object is removed from storage, so "delete" means the
@@ -15,6 +25,11 @@ import { logUploadFailure } from "../../../../../../lib/upload-health";
  *
  * The lookup is scoped by eventId AND artifactId, so an id guessed from another
  * event cannot be deleted through this event's URL.
+ *
+ * Since the Managing Director can now also delete an event's PHOTOS AND VIDEOS
+ * (POST /api/uploads/delete), every destructive call in this area asks for the
+ * word to be typed, and this one is no exception — one habit, not a dialog that
+ * behaves differently depending on which list you deleted from.
  */
 export async function DELETE(
   request: Request,
@@ -24,6 +39,15 @@ export async function DELETE(
   if (!userId || status !== "ACTIVE") return Response.json({ error: "Forbidden" }, { status: 403 });
 
   const { id: eventId, artifactId } = await context.params;
+
+  /* Checked before anything is read or written: a call without the word must
+     have no effect at all, not even the "already gone, fine" answer below. A
+     DELETE with no body at all lands here too — request.json() rejects, the
+     catch turns it into null, and the caller is told what is missing. */
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || body.confirm !== CONFIRM_WORD) {
+    return Response.json({ error: `Type ${CONFIRM_WORD} to delete` }, { status: 400 });
+  }
 
   const artifact = await prisma.eventArtifact.findFirst({
     where: { id: artifactId, eventId },

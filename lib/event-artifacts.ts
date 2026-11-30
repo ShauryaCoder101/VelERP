@@ -1,5 +1,5 @@
 import { hasAccess, type Role } from "./rbac";
-import { sanitizeSegment } from "./uploadKey";
+import { sanitizeSegment, splitFolderSegments } from "./uploadKey";
 
 /* Event artifacts: the working documents of an event, as opposed to its media.
  *
@@ -115,6 +115,57 @@ export const isArtifactKey = (eventId: string, category: ArtifactCategoryKey, ke
 };
 
 // ---------------------------------------------------------------------------
+// Dropped folders
+// ---------------------------------------------------------------------------
+
+/* How much of a dropped folder's path is worth keeping.
+ *
+ * The sorter's whole point is that nobody files anything by hand: an employee
+ * drops "Sangeet Deliverables" and every file inside it is classified by type.
+ * sourcePath is the one thing that would otherwise be lost in the process — the
+ * folder a file sat in — and it is kept purely so the client page can show a
+ * hundred files in the shape they were dropped in.
+ *
+ * Which is exactly why it is TRIMMED rather than rejected when it is too long or
+ * too deep. It is a display label, not an identity: the storage key does not
+ * contain it, nothing is looked up by it, and failing a 300-file drop because
+ * one file sits eleven folders down would be a bad trade for a caption. Over the
+ * limits, the file still registers under a shorter, truthful prefix of its path.
+ */
+const SOURCE_PATH_MAX_DEPTH = 8;
+const SOURCE_PATH_MAX_CHARS = 500;
+
+/**
+ * The sourcePath to STORE for a registration, or null for a loose file.
+ *
+ * webkitRelativePath is a browser-supplied string, so it goes through the same
+ * segment-by-segment sanitiser the upload keys use (splitFolderSegments drops
+ * "." and ".." and reduces each segment to [A-Za-z0-9._ -]). It cannot escape
+ * anywhere — it is never used as a key — but it IS rendered on a public page, so
+ * it must not be able to carry markup, control characters or a 40KB string.
+ *
+ * Trimming keeps the LEADING segments: files in one subtree then keep a common
+ * prefix and still group together, whereas keeping the tail would scatter them.
+ */
+export const normalizeArtifactSourcePath = (value: unknown): string | null => {
+  if (typeof value !== "string" || !value) return null;
+
+  const segments = splitFolderSegments(value).slice(0, SOURCE_PATH_MAX_DEPTH);
+
+  const kept: string[] = [];
+  let length = 0;
+  for (const segment of segments) {
+    // +1 for the separator every segment after the first needs.
+    const cost = segment.length + (kept.length ? 1 : 0);
+    if (length + cost > SOURCE_PATH_MAX_CHARS) break;
+    kept.push(segment);
+    length += cost;
+  }
+
+  return kept.length ? kept.join("/") : null;
+};
+
+// ---------------------------------------------------------------------------
 // File types
 // ---------------------------------------------------------------------------
 
@@ -173,6 +224,31 @@ export const isInlineImageType = (fileType: string) =>
 /** May be opened in a tab: a PDF or one of the inert raster formats. */
 export const isInlineViewableType = (fileType: string) =>
   normalizeFileType(fileType) === "application/pdf" || isInlineImageType(fileType);
+
+/**
+ * The Content-Disposition to SIGN into a storage URL for one artifact.
+ *
+ * Both forms, because neither alone is enough: `filename` is the ASCII fallback
+ * old clients read, `filename*` is what every current browser prefers and is
+ * the only one that survives a Hindi or accented file name.
+ *
+ * The fallback is ASCII by construction, not merely de-quoted: RFC 6266 reserves
+ * `filename=` for ASCII, and the whole header value is signed into the URL and
+ * echoed back by storage as a response header that must survive a latin-1 round
+ * trip — so a Devanagari deck name belongs in `filename*` only, with the
+ * fallback carrying underscores. Quotes, backslashes and control characters
+ * cannot appear either, so the parameter cannot be broken out of.
+ *
+ * Here rather than in the route that first needed it because the PUBLIC client
+ * link route signs the same objects for people outside the company
+ * (app/api/artifact-shares/public/[token]/sign). Two copies of this would drift,
+ * and the copy that drifted would be the one with no session behind it.
+ */
+export const artifactContentDisposition = (mode: "attachment" | "inline", fileName: string) => {
+  const trimmed = fileName.trim() || "file";
+  const ascii = trimmed.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_").trim() || "file";
+  return `${mode}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(trimmed)}`;
+};
 
 // ---------------------------------------------------------------------------
 // Permission

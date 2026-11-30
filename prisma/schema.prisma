@@ -87,6 +87,9 @@ model User {
 
   eventArtifacts        EventArtifact[] @relation("EventArtifactUploadedBy")
   deletedEventArtifacts EventArtifact[] @relation("EventArtifactDeletedBy")
+  artifactShares        ArtifactShare[] @relation("ArtifactShareCreatedBy")
+  revokedArtifactShares ArtifactShare[] @relation("ArtifactShareRevokedBy")
+  mediaDeletions        MediaDeletion[] @relation("MediaDeletionDeletedBy")
 }
 
 model Session {
@@ -126,6 +129,7 @@ model Event {
   uploadLinks        UploadLink[]
   mediaFolders       MediaFolder[]
   artifacts          EventArtifact[]
+  artifactShares     ArtifactShare[]
 }
 
 model Vendor {
@@ -340,6 +344,23 @@ enum ArtifactCategory {
   CUSTOMER_DATA
 }
 
+/// The type folder a file is sorted into inside its category. Derived from the
+/// file itself (lib/artifact-kinds.ts kindForFile) at registration, never chosen
+/// by the uploader — dropping a folder is the whole interaction. Fixed display
+/// order; OTHER is what "no rule matched" looks like.
+enum ArtifactKind {
+  PPT
+  AI
+  IMAGES
+  VIDEOS
+  EXCEL
+  PDF
+  DOCS
+  AUDIO
+  ARCHIVES
+  OTHER
+}
+
 /**
  * A working document attached to an event: a pitch deck, a run-of-show, a
  * creative, a layout, a customer list.
@@ -359,6 +380,18 @@ model EventArtifact {
   id       String           @id @default(uuid())
   eventId  String
   category ArtifactCategory
+  /// The type folder inside the category, computed server-side from fileName and
+  /// fileType. DEFAULT OTHER so the column could be added to the rows that
+  /// existed before it (the migration then backfills them from the extension),
+  /// and so a registration can never leave it unset.
+  kind     ArtifactKind     @default(OTHER)
+  /// The folder path the file sat in inside a dropped folder ("Day 1/Stage"),
+  /// NULL for a file picked on its own. Remembered rather than used for the
+  /// storage key: the key stays artifacts/<eventId>/<CATEGORY>/<stamped name>
+  /// (lib/event-artifacts.ts), so this is purely the provenance the sorter
+  /// would otherwise throw away — which is what lets the client page show a
+  /// hundred files in the shape the employee dropped them.
+  sourcePath String?
   /// Canonical storage URL, the same form Upload.fileUrl takes: publicBaseUrl + "/" + key.
   fileUrl  String
   /// The name the file had on the uploader's machine. Stored rather than parsed
@@ -388,6 +421,84 @@ model EventArtifact {
   @@unique([eventId, fileUrl])
   /// The only read on the hot path: one event's live artifacts, by category.
   @@index([eventId, category, deletedAt])
+  /// What a client link reads: one event's live files in one category and one
+  /// type folder. Kept alongside the index above rather than replacing it —
+  /// that one still answers the category reads with deletedAt one column
+  /// earlier, and dropping an index in use is not worth the row it saves.
+  @@index([eventId, category, kind, deletedAt])
+}
+
+/// A client link to ARTIFACTS, as MediaShare is to media.
+///
+/// A link covers one category, or one type folder within one category (kind
+/// NULL = the whole category). Deliberately NOT a flag on MediaShare: that token
+/// serves the Upload table through /api/share, and the two must not be able to
+/// be confused for one another by any reader. Customer Data can never be shared
+/// — enforced at the API, and again by a CHECK constraint in the migration,
+/// because a leaked guest list is the one mistake here that cannot be undone.
+model ArtifactShare {
+  id          String           @id @default(uuid())
+  eventId     String
+  category    ArtifactCategory
+  /// NULL means the whole category; otherwise the one type folder shared.
+  kind        ArtifactKind?
+  /// Stored, not merely verified: staff have to be able to copy an existing
+  /// link again instead of minting a second one for the same files.
+  token       String           @unique
+  createdById String
+  expiresAt   DateTime
+  /// Soft revoke, so a withdrawn link can say "withdrawn" rather than 404.
+  revokedAt   DateTime?
+  revokedById String?
+  viewCount    Int       @default(0)
+  lastViewedAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  /// Cascade: a link to a deleted event's files points at nothing, and under
+  /// RESTRICT one share would permanently block deleting the event (which is
+  /// how MediaShare broke event deletion once already).
+  event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  creator   User  @relation("ArtifactShareCreatedBy", fields: [createdById], references: [id])
+  /// SetNull: who withdrew a link outlives their account.
+  revokedBy User? @relation("ArtifactShareRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([eventId])
+  @@index([expiresAt])
+}
+
+/// What was deleted from an event's media, after the row itself is gone.
+///
+/// Deleting a photo or a video is destructive and irreversible — the object
+/// leaves storage in the same request — so the only account allowed to do it is
+/// the Managing Director, and the only record that it happened is this table.
+/// It therefore holds COPIES of the Upload columns rather than a reference:
+/// pointing at the Upload row would mean the audit vanished with the thing it
+/// records.
+///
+/// eventId is a plain column with NO foreign key for the same reason. A cascade
+/// from Event would wipe the audit trail at exactly the moment it matters most,
+/// and RESTRICT would make a single deleted photo block deleting the event.
+model MediaDeletion {
+  id            String   @id @default(uuid())
+  eventId       String
+  uploadId      String
+  fileUrl       String
+  fileName      String
+  fileType      String
+  sizeBytes     BigInt?
+  /// The firm's or employee's account that uploaded it, and — for a file that
+  /// came in through an open upload link — which of the firm's people sent it.
+  /// Nullable because this is a copy of what the Upload row happened to say.
+  uploadedById  String?
+  contributorId String?
+  deletedById   String?
+  deletedAt     DateTime @default(now())
+
+  /// SetNull, and the column is nullable: the record outlives the account.
+  deletedBy User? @relation("MediaDeletionDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  /// One event's deletions, newest first — the only way this is ever read.
+  @@index([eventId, deletedAt])
 }
 
 model Task {

@@ -5,6 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import EventMedia from "../../../components/EventMedia";
 import EventArtifacts from "../../../components/EventArtifacts";
+import { normalizeRole } from "../../../../lib/rbac";
+import { isManagingDirector } from "../../../../lib/event-artifacts";
 
 type UploadItem = {
   id: string;
@@ -249,8 +251,14 @@ export default function EventDetailPage() {
     setDeleteConfirm(false);
   };
 
+  /* /api/auth/me returns the DISPLAY spelling ("Managing Director") because
+     getSessionUser runs normalizeRole, so the old comparison against the
+     RoleName enum value was never true and the Delete event button never
+     rendered for the MD on an event somebody else created — although
+     app/api/events/[id]/route.ts would have authorised him. Asked by level,
+     the way EventMedia's delete gate and every other MD check ask. */
   const canDelete = currentUser && ev && (
-    currentUser.role === "MANAGING_DIRECTOR" || ev.createdBy === currentUser.id
+    isManagingDirector(normalizeRole(currentUser.role)) || ev.createdBy === currentUser.id
   );
 
   const handleSheetUpload = async (file: File, type: "cost-sheet" | "closing-sheet") => {

@@ -8,9 +8,11 @@ import {
   ARTIFACT_CATEGORY_LIST,
   canDeleteArtifact,
   isArtifactKey,
+  normalizeArtifactSourcePath,
   normalizeFileType,
   parseArtifactCategory
 } from "../../../../../lib/event-artifacts";
+import { ARTIFACT_KIND_LIST, kindForFile } from "../../../../../lib/artifact-kinds";
 import { logUploadFailure } from "../../../../../lib/upload-health";
 
 /* Event artifacts: list and register.
@@ -29,6 +31,8 @@ import { logUploadFailure } from "../../../../../lib/upload-health";
 const artifactSelect = {
   id: true,
   category: true,
+  kind: true,
+  sourcePath: true,
   fileName: true,
   fileType: true,
   sizeBytes: true,
@@ -43,6 +47,10 @@ type Viewer = { id: string; role: Role };
 const serialize = (row: ArtifactRow, viewer: Viewer) => ({
   id: row.id,
   category: row.category,
+  /* The type folder, and the folder the file was dropped from: both come from
+     the server so the staff list and the client page group files identically. */
+  kind: row.kind,
+  sourcePath: row.sourcePath,
   fileName: row.fileName,
   fileType: row.fileType,
   size: row.sizeBytes === null ? null : Number(row.sizeBytes),
@@ -63,10 +71,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     orderBy: { createdAt: "desc" }
   });
 
-  /* The categories come from the server so the labels and their order live in
-     one place (lib/event-artifacts.ts) rather than being retyped in the UI. */
+  /* The categories and the type folders come from the server so the labels and
+     their order live in one place (lib/event-artifacts.ts,
+     lib/artifact-kinds.ts) rather than being retyped in the UI — and so the
+     list of type folders cannot drift from the enum the rows actually hold. */
   return Response.json({
     categories: ARTIFACT_CATEGORY_LIST,
+    kinds: ARTIFACT_KIND_LIST,
     artifacts: rows.map((row) => serialize(row, { id: userId, role }))
   });
 }
@@ -92,6 +103,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   /* Normalised, not trusted: this value is later signed into a storage response
      as Content-Type — see lib/event-artifacts.ts. */
   const fileType = normalizeFileType(body.fileType);
+  /* The type folder is DERIVED here and a client-sent kind is ignored outright.
+     Two reasons, and the second is the one that matters: the sorter's promise is
+     that the same file always lands in the same folder, which only holds if one
+     piece of code decides; and a link can be scoped to a type folder, so a kind
+     chosen by the uploader would let a file be filed out of the folder a client
+     link covers — or into one it does. Computed from the values that are
+     actually stored, not from the raw body. */
+  const kind = kindForFile(fileName, fileType);
+  /* The folder inside the dropped folder, sanitised and trimmed rather than
+     rejected — see normalizeArtifactSourcePath. Null for a loose file. */
+  const sourcePath = normalizeArtifactSourcePath(body.sourcePath);
 
   /* The URL arrives from the browser, so it is a claim rather than a fact.
      Three things have to hold before it becomes a row:
@@ -195,7 +217,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   try {
     const created = await prisma.eventArtifact.create({
-      data: { eventId, category, fileUrl, fileName, fileType, sizeBytes, uploadedById: userId },
+      data: { eventId, category, kind, sourcePath, fileUrl, fileName, fileType, sizeBytes, uploadedById: userId },
       select: artifactSelect
     });
     return Response.json(serialize(created, viewer), { status: 201 });

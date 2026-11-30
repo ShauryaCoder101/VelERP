@@ -14,6 +14,10 @@ import {
   type DownloadQueueProgress,
   type ZipProgress
 } from "../../lib/zip-download";
+import { normalizeRole } from "../../lib/rbac";
+import { isManagingDirector } from "../../lib/event-artifacts";
+import TypedConfirmDialog from "./TypedConfirmDialog";
+import "./event-media.css";
 
 export type UploadRecord = {
   id: string;
@@ -55,6 +59,12 @@ type Item = {
 };
 
 const UPLOAD_CONCURRENCY = 3;
+
+/* The word that has to be typed before media is destroyed. The server keeps its
+   own copy (MEDIA_DELETE_CONFIRM in lib/media-delete.ts) and is the one that
+   decides; it cannot be imported here because that module holds prisma and the
+   storage credentials. */
+const CONFIRM_WORD = "CONFIRM";
 
 /* Links for the one-by-one fallback are minted just ahead of the files that
    need them. /api/uploads/view signs for an hour and saving a few thousand
@@ -166,6 +176,39 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
   const [restoreState, setRestoreState] = useState<Record<string, string>>({});
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
 
+  /* ---- deleting media (Managing Director only) ----
+     The server decides: POST /api/uploads/delete answers 403 to anybody else and
+     re-checks the typed word. This flag only decides whether the controls are
+     drawn, so a stale or failed /api/auth/me hides them rather than exposing
+     them — the safe direction for a destructive action. */
+  const [canDeleteMedia, setCanDeleteMedia] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /** The ids the open dialog is about: one file, or the whole selection. */
+  const [deleteTargets, setDeleteTargets] = useState<string[] | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleteNote, setDeleteNote] = useState("");
+  /* Hidden immediately on success rather than waiting for the parent's refetch:
+     the viewer stays open after a deletion and a tile that is still there reads
+     as "it didn't work". uuids, so a stale entry can never hide another file. */
+  const [deletedIds, setDeletedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((u) => {
+        /* normalizeRole because /api/auth/me returns the display spelling
+           ("Managing Director") while the database enum is MANAGING_DIRECTOR,
+           and this component should not care which it is handed. */
+        if (alive && u?.role) setCanDeleteMedia(isManagingDirector(normalizeRole(u.role)));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const [zipReady, setZipReady] = useState(false);
   const [zip, setZip] = useState<ZipProgress | null>(null);
   const [zipNote, setZipNote] = useState("");
@@ -190,10 +233,18 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
     }
   }, [uploadOpen]);
 
+  /* Everything below reads `visible`, not `uploads`: a file deleted a moment ago
+     must leave the counts, the ZIP, the share scopes and the grid together. */
+  const visible = useMemo(() => {
+    if (deletedIds.length === 0) return uploads;
+    const gone = new Set(deletedIds);
+    return uploads.filter((u) => !gone.has(u.id));
+  }, [uploads, deletedIds]);
+
   /* ---- grouping for the viewer ---- */
   const groups = useMemo(() => {
     const map = new Map<string, UploadRecord[]>();
-    for (const u of uploads) {
+    for (const u of visible) {
       const folder = folderFromFileUrl(u.fileUrl, eventId);
       const list = map.get(folder);
       if (list) list.push(u);
@@ -206,12 +257,12 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
         uploaders: [...new Set(records.map((r) => r.user?.name).filter(Boolean) as string[])]
       }))
       .sort((a, b) => (a.folder === "" ? -1 : b.folder === "" ? 1 : a.folder.localeCompare(b.folder)));
-  }, [uploads, eventId]);
+  }, [visible, eventId]);
 
   /* ---- signed URLs, one round trip for the whole gallery ---- */
   const loadSignedUrls = useCallback(async () => {
     // Thumbnails carry the grid; originals are only needed on demand.
-    const wanted = uploads.flatMap((u) => [
+    const wanted = visible.flatMap((u) => [
       u.fileUrl,
       derivativeUrlFor(u.fileUrl, "thumb"),
       derivativeUrlFor(u.fileUrl, "preview")
@@ -226,7 +277,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
         body: JSON.stringify({
           urls: missing,
           // Cold originals must be signed against the archive bucket instead.
-          archived: uploads.filter((u) => isArchived(u.createdAt)).map((u) => u.fileUrl)
+          archived: visible.filter((u) => isArchived(u.createdAt)).map((u) => u.fileUrl)
         })
       });
       if (res.ok) {
@@ -238,7 +289,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
     } finally {
       setLoadingMedia(false);
     }
-  }, [uploads, signed]);
+  }, [visible, signed]);
 
   const openViewer = () => {
     setViewerOpen(true);
@@ -265,7 +316,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
     const controller = new AbortController();
     zipAbort.current = controller;
     setZipNote("");
-    setZip({ filesDone: 0, filesTotal: uploads.length, skipped: 0, bytesWritten: 0, totalBytes: null, current: "" });
+    setZip({ filesDone: 0, filesTotal: visible.length, skipped: 0, bytesWritten: 0, totalBytes: null, current: "" });
 
     try {
       const outcome = await streamZipToDisk({
@@ -323,7 +374,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
   /* Not async, and the picker runs first: showSaveFilePicker needs the click's
      user activation and the first await would spend it. */
   const startZip = () => {
-    if (zip || uploads.length === 0) return;
+    if (zip || visible.length === 0) return;
     void runZip(pickZipFile("Event media.zip"));
   };
 
@@ -687,8 +738,105 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
     }
   };
 
-  const photoCount = uploads.filter((u) => isImage(u.fileType)).length;
-  const videoCount = uploads.filter((u) => isVideo(u.fileType)).length;
+  /* ---- deleting ---- */
+
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id]));
+
+  /* The selection intersected with what is actually on screen. A file deleted in
+     another tab, or a folder that has gone, must not keep a count on the button
+     that nothing can satisfy. */
+  const selected = visible.filter((u) => selectedIds.includes(u.id));
+
+  /* "3 photos and 1 video" — what is about to be destroyed, counted by what it
+     actually is rather than as an anonymous number of files. */
+  const tally = (records: UploadRecord[]) => {
+    const photos = records.filter((r) => isImage(r.fileType)).length;
+    const videos = records.filter((r) => isVideo(r.fileType)).length;
+    const others = records.length - photos - videos;
+    const parts: string[] = [];
+    if (photos > 0) parts.push(`${photos} photo${photos !== 1 ? "s" : ""}`);
+    if (videos > 0) parts.push(`${videos} video${videos !== 1 ? "s" : ""}`);
+    if (others > 0) parts.push(`${others} other file${others !== 1 ? "s" : ""}`);
+    return parts.join(" and ") || `${records.length} file${records.length !== 1 ? "s" : ""}`;
+  };
+
+  /** The file's own name when it is one file, the tally when it is several. */
+  const describe = (records: UploadRecord[]) =>
+    records.length === 1 ? displayNameFromFileUrl(records[0].fileUrl) : tally(records);
+
+  const targetRecords = deleteTargets ? visible.filter((u) => deleteTargets.includes(u.id)) : [];
+  /* The dialog counts the ids it is going to send, not the rows it could match:
+     if the parent refetched the event between opening it and reading it, the
+     records may be gone while the request is still exactly as valid. */
+  const targetCount = deleteTargets?.length ?? 0;
+  const targetTally =
+    targetRecords.length > 0
+      ? tally(targetRecords)
+      : `${targetCount} file${targetCount !== 1 ? "s" : ""}`;
+  const targetSummary = targetRecords.length > 0 ? describe(targetRecords) : targetTally;
+
+  const runDelete = async () => {
+    if (!deleteTargets || deleteTargets.length === 0) return;
+    const ids = deleteTargets;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const res = await fetch("/api/uploads/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId, ids, confirm: CONFIRM_WORD })
+      });
+      /* Read as text first: a 403 from the route is JSON, but an edge error or a
+         redirect to the login page is not, and JSON.parse on that would lose the
+         status the person needs to see. */
+      const text = await res.text().catch(() => "");
+      let data: { deleted?: number; failed?: string[]; error?: string } | null = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok) {
+        /* The server's own message when there is one. Anything else is shown as
+           a status: a 500 from the edge is an HTML page, and pasting it into the
+           dialog would bury the one line that matters. */
+        setDeleteError(
+          data?.error ||
+            (res.status === 400 || res.status === 403
+              ? `The server refused this (${res.status}). Nothing was deleted.`
+              : `The server failed (${res.status}). Reload the page to see what was deleted.`)
+        );
+        return;
+      }
+
+      const failed = Array.isArray(data?.failed) ? data.failed : [];
+      const gone = ids.filter((id) => !failed.includes(id));
+      setDeletedIds((prev) => [...prev, ...gone]);
+      setSelectedIds((prev) => prev.filter((id) => !gone.includes(id)));
+      if (lightbox && gone.includes(lightbox.id)) setLightbox(null);
+      setDeleteTargets(null);
+      const n = data?.deleted ?? gone.length;
+      setDeleteNote(
+        `${n} file${n !== 1 ? "s" : ""} deleted.` +
+          (failed.length > 0
+            ? ` ${failed.length} could not be deleted — they may already be gone; reload to check.`
+            : "")
+      );
+      // The parent owns the list; this pulls the event back without its deleted files.
+      onUploaded();
+    } catch {
+      /* The request may well have gone through — saying "nothing was deleted"
+         would be a guess, and the wrong one is the dangerous one. */
+      setDeleteError("The server could not be reached. Reload the page to see what was deleted.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const photoCount = visible.filter((u) => isImage(u.fileType)).length;
+  const videoCount = visible.filter((u) => isVideo(u.fileType)).length;
 
   return (
     <section className="panel" style={{ marginTop: 16 }}>
@@ -696,9 +844,9 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
         <div>
           <h2>Event media</h2>
           <p className="muted">
-            {uploads.length === 0
+            {visible.length === 0
               ? "No media yet."
-              : `${uploads.length} file${uploads.length !== 1 ? "s" : ""}` +
+              : `${visible.length} file${visible.length !== 1 ? "s" : ""}` +
                 (photoCount ? ` · ${photoCount} photo${photoCount !== 1 ? "s" : ""}` : "") +
                 (videoCount ? ` · ${videoCount} video${videoCount !== 1 ? "s" : ""}` : "")}
           </p>
@@ -707,7 +855,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
           <button className="btn-primary" type="button" onClick={() => setUploadOpen(true)}>
             Upload event media
           </button>
-          <button className="btn-outline" type="button" onClick={openViewer} disabled={uploads.length === 0}>
+          <button className="btn-outline" type="button" onClick={openViewer} disabled={visible.length === 0}>
             View event media
           </button>
           <button
@@ -718,7 +866,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
               setShareLink("");
               setShareExpires(null);
             }}
-            disabled={uploads.length === 0}
+            disabled={visible.length === 0}
           >
             Client links
           </button>
@@ -726,7 +874,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
       </div>
 
       {/* A contact sheet of the most recent files, so the panel isn't just two buttons */}
-      {uploads.length > 0 && (
+      {visible.length > 0 && (
         <div className="panel-body">
           <div className="media-strip">
             {groups.map((g) => (
@@ -859,12 +1007,12 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
       {viewerOpen && (
         /* Closing mid-download would hide the only Cancel button while the
            transfer carried on, so the viewer stays put until it is done. */
-        <div className="modal-overlay" onClick={() => !zip && !saveQueue && setViewerOpen(false)}>
+        <div className="modal-overlay" onClick={() => !zip && !saveQueue && !deleteBusy && setViewerOpen(false)}>
           <div className="modal-card media-modal media-viewer" onClick={(e) => e.stopPropagation()}>
             <div className="claims-header">
               <div>
                 <h3>Event media</h3>
-                <p className="muted">{uploads.length} file{uploads.length !== 1 ? "s" : ""} in secure storage</p>
+                <p className="muted">{visible.length} file{visible.length !== 1 ? "s" : ""} in secure storage</p>
               </div>
               <div className="claims-actions">
                 {/* One archive where the browser can write to disk; the
@@ -875,7 +1023,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
                       Cancel ZIP
                     </button>
                   ) : (
-                    <button className="btn-outline" type="button" onClick={startZip} disabled={uploads.length === 0}>
+                    <button className="btn-outline" type="button" onClick={startZip} disabled={visible.length === 0}>
                       Download all as ZIP
                     </button>
                   )
@@ -888,7 +1036,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
                     className="btn-outline"
                     type="button"
                     onClick={() => void runQueueDownloads()}
-                    disabled={uploads.length === 0}
+                    disabled={visible.length === 0}
                   >
                     Download all
                   </button>
@@ -897,7 +1045,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
                   className="link-button"
                   type="button"
                   onClick={() => setViewerOpen(false)}
-                  disabled={!!zip || !!saveQueue}
+                  disabled={!!zip || !!saveQueue || deleteBusy}
                 >
                   Close
                 </button>
@@ -922,12 +1070,49 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
               </div>
             )}
             {zipNote && !zip && !saveQueue && <div className="muted">{zipNote}</div>}
-            {!zipReady && !saveQueue && uploads.length > 0 && (
+            {!zipReady && !saveQueue && visible.length > 0 && (
               <div className="muted">
                 Download all saves the files one at a time. A single ZIP of the whole event needs Chrome or Edge on a
                 computer.
               </div>
             )}
+
+            {/* The deletion bar. Only the Managing Director is given it, and it
+                only appears once something is ticked — the gallery is for
+                looking at media, not for deleting it. */}
+            {canDeleteMedia && selected.length > 0 && (
+              <div className="em-selectbar">
+                <span className="em-selectbar-count">
+                  {selected.length} selected · {describe(selected)}
+                </span>
+                <div className="em-selectbar-actions">
+                  <button
+                    className="link-button"
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    disabled={deleteBusy}
+                  >
+                    Clear
+                  </button>
+                  <button
+                    className="btn-danger"
+                    type="button"
+                    disabled={deleteBusy}
+                    onClick={() => {
+                      setDeleteError("");
+                      setDeleteNote("");
+                      setDeleteTargets(selected.map((r) => r.id));
+                    }}
+                  >
+                    Delete selected ({selected.length})
+                  </button>
+                </div>
+              </div>
+            )}
+            {canDeleteMedia && selected.length === 0 && visible.length > 0 && (
+              <div className="muted">Tick a file to delete it. Deletions cannot be undone.</div>
+            )}
+            {deleteNote && <div className="muted">{deleteNote}</div>}
 
             {loadingMedia && <div className="muted">Preparing secure links…</div>}
 
@@ -952,41 +1137,63 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
                         const thumbUrl = derivativeUrlFor(r.fileUrl, "thumb");
                         const src = (thumbUrl && signed[thumbUrl]) || signed[r.fileUrl];
                         const name = displayNameFromFileUrl(r.fileUrl);
+                        const picked = selectedIds.includes(r.id);
                         return (
-                          <button
+                          /* The tile is wrapped rather than extended: .photo-thumb
+                             is itself a button, and a tick box inside it would be a
+                             button inside a button — invalid, and unreachable by
+                             keyboard. The wrapper carries the overlay controls as
+                             siblings, outside its overflow:hidden. */
+                          <div
                             key={r.id}
-                            type="button"
-                            className="photo-thumb"
-                            title={name}
-                            onClick={() => setLightbox(r)}
+                            className={`em-tile${picked ? " em-tile-picked" : ""}`}
                           >
-                            {(isImage(r.fileType) || isVideo(r.fileType)) && src && (
-                              <img
-                                src={src}
-                                alt={name}
-                                loading="lazy"
-                                onError={(e) => {
-                                  // Pre-thumbnail uploads have no derivative to serve.
-                                  const img = e.currentTarget;
-                                  const full = signed[r.fileUrl];
-                                  if (full && img.src !== full) img.src = full;
-                                }}
-                              />
+                            <button
+                              type="button"
+                              className="photo-thumb"
+                              title={name}
+                              onClick={() => setLightbox(r)}
+                            >
+                              {(isImage(r.fileType) || isVideo(r.fileType)) && src && (
+                                <img
+                                  src={src}
+                                  alt={name}
+                                  loading="lazy"
+                                  onError={(e) => {
+                                    // Pre-thumbnail uploads have no derivative to serve.
+                                    const img = e.currentTarget;
+                                    const full = signed[r.fileUrl];
+                                    if (full && img.src !== full) img.src = full;
+                                  }}
+                                />
+                              )}
+                              {isVideo(r.fileType) && (
+                                <span className="media-play-badge" aria-hidden="true">
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                                </span>
+                              )}
+                              {!isImage(r.fileType) && !isVideo(r.fileType) && (
+                                <span className="media-badge-file">{(r.fileType.split("/")[1] || "file").slice(0, 4).toUpperCase()}</span>
+                              )}
+                              {isArchived(r.createdAt) && <span className="media-cold-chip">Archived</span>}
+                              <div className="photo-thumb-info">
+                                <span className="muted">{r.user?.name ?? "Unknown"}</span>
+                                <span className="muted">{fmtDate(r.createdAt)}</span>
+                              </div>
+                            </button>
+
+                            {canDeleteMedia && (
+                              <label className="em-pick" title={`Select ${name}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={picked}
+                                  disabled={deleteBusy}
+                                  onChange={() => toggleSelected(r.id)}
+                                />
+                                <span className="em-pick-sr">Select {name}</span>
+                              </label>
                             )}
-                            {isVideo(r.fileType) && (
-                              <span className="media-play-badge" aria-hidden="true">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
-                              </span>
-                            )}
-                            {!isImage(r.fileType) && !isVideo(r.fileType) && (
-                              <span className="media-badge-file">{(r.fileType.split("/")[1] || "file").slice(0, 4).toUpperCase()}</span>
-                            )}
-                            {isArchived(r.createdAt) && <span className="media-cold-chip">Archived</span>}
-                            <div className="photo-thumb-info">
-                              <span className="muted">{r.user?.name ?? "Unknown"}</span>
-                              <span className="muted">{fmtDate(r.createdAt)}</span>
-                            </div>
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -1079,7 +1286,7 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
                 setShareLink("");
               }}
             >
-              <option value="">Everything in this event ({uploads.length} files)</option>
+              <option value="">Everything in this event ({visible.length} files)</option>
               {groups
                 .filter((g) => g.folder)
                 .map((g) => (
@@ -1212,6 +1419,22 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
             )}
             <div className="lightbox-caption">
               {displayNameFromFileUrl(lightbox.fileUrl)} · {lightbox.user?.name ?? "Unknown"} · {fmtDate(lightbox.createdAt)}
+              {canDeleteMedia && (
+                <>
+                  {" · "}
+                  <button
+                    className="lightbox-link em-delete-link"
+                    type="button"
+                    onClick={() => {
+                      setDeleteError("");
+                      setDeleteNote("");
+                      setDeleteTargets([lightbox.id]);
+                    }}
+                  >
+                    Delete this file
+                  </button>
+                </>
+              )}
               {isArchived(lightbox.createdAt) ? (
                 <>
                   <br />
@@ -1238,6 +1461,37 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
           </div>
         </div>
       )}
+
+      {/* The typed confirmation. Wrapped so it sits above the viewer (80) and the
+          lightbox (90) it can be opened from — the dialog itself is the plain
+          shared .modal-overlay and knows nothing about this screen's layers. */}
+      <div className="em-confirm-layer">
+        <TypedConfirmDialog
+          open={deleteTargets !== null}
+          title={targetCount === 1 ? "Delete this file?" : "Delete these files?"}
+          confirmWord={CONFIRM_WORD}
+          confirmLabel={targetCount > 1 ? `Delete ${targetCount} files` : "Delete file"}
+          busy={deleteBusy}
+          error={deleteError}
+          body={
+            <>
+              <p>
+                <strong>{targetSummary}</strong>
+              </p>
+              <p>
+                This permanently removes {targetTally} from Velocity storage, every gallery and
+                every client link. It can&apos;t be undone.
+              </p>
+            </>
+          }
+          onConfirm={() => void runDelete()}
+          onCancel={() => {
+            if (deleteBusy) return;
+            setDeleteTargets(null);
+            setDeleteError("");
+          }}
+        />
+      </div>
     </section>
   );
 }

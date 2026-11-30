@@ -1,0 +1,169 @@
+/* The public shared-files page.
+
+   Only what the shared design system has no class for. The page frame itself —
+   .share-page, .share-masthead, .share-main, .share-head, .share-notice,
+   .share-state, .share-foot — is reused from the client gallery in globals.css
+   on purpose: a client who gets a gallery link one week and a files link the
+   next should recognise the second as the same company's page. */
+
+.af-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 30px;
+}
+
+.af-toolbar-note {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+/* A failure a client can do nothing about still has to be legible. */
+.af-error,
+.af-note {
+  margin-bottom: 24px;
+  padding: 11px 14px;
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--ink);
+  border-radius: var(--r);
+  background: var(--gray-50);
+  font-size: 13px;
+  color: var(--ink-body);
+}
+
+/* Only a failure gets colour — a finished download is not news. */
+.af-error {
+  border-color: var(--red-rule);
+  border-left-color: var(--red);
+  background: var(--red-wash);
+}
+
+/* ── Type folders ─────────────────────────────────────────── */
+
+.af-group { margin-bottom: 44px; }
+.af-group:last-child { margin-bottom: 0; }
+
+.af-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 18px;
+}
+
+.af-group-head h2 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.af-group-count {
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
+/* ── Files ────────────────────────────────────────────────── */
+
+.af-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
+  gap: 18px 16px;
+}
+
+.af-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.af-frame {
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  background: var(--gray-50);
+  border-bottom: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.af-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Everything with no thumbnail says what it is instead of showing a blank box. */
+.af-type {
+  font-family: var(--font-mono), monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  padding: 0 10px;
+  text-align: center;
+}
+
+.af-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  padding: 12px 13px 13px;
+}
+
+.af-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  /* A sanitised but still long file name must wrap rather than widen the grid. */
+  overflow-wrap: anywhere;
+}
+
+.af-meta {
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+/* The folder the file was dropped from — provenance, not navigation. */
+.af-path {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.af-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+.af-actions button {
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .af-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 10px; }
+}
+
+/* 375px: the grid becomes one column rather than two cramped ones, and the
+   toolbar's buttons go full width so they are still thumb-sized. */
+@media (max-width: 420px) {
+  .af-grid { grid-template-columns: 1fr; }
+  .af-toolbar { gap: 8px; }
+  .af-toolbar button { width: 100%; }
+  .af-group-head { flex-wrap: wrap; gap: 4px; }
+}

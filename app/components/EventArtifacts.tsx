@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   uploadFile,
   MULTIPART_THRESHOLD,
@@ -13,6 +13,14 @@ import {
   isInlineViewableType,
   type ArtifactCategoryKey
 } from "../../lib/event-artifacts";
+import {
+  ARTIFACT_KIND_LABELS,
+  ARTIFACT_KIND_LIST,
+  kindForFile,
+  type ArtifactKindKey
+} from "../../lib/artifact-kinds";
+import { readDataTransfer, readFileInput, markAsDirectoryInput, type DroppedFile } from "../../lib/file-drop";
+import TypedConfirmDialog from "./TypedConfirmDialog";
 import "./event-artifacts.css";
 
 /* The working documents of an event — decks, flows, creatives, layouts, customer
@@ -24,11 +32,29 @@ import "./event-artifacts.css";
  * never touches the media endpoints — artifacts live in their own table under
  * their own key prefix (lib/event-artifacts.ts), which is what keeps a pitch
  * deck out of a client's gallery.
+ *
+ * Two things sit on top of that list, and both exist so nobody has to file
+ * anything by hand:
+ *
+ *   The SORTER. A whole folder can be dropped on a category and every file in it
+ *   is classified by type (lib/artifact-kinds.ts) into a type folder inside that
+ *   category. The classification shown here is a PREVIEW: the stored kind is
+ *   computed again on the server from the values it stores, because a link can be
+ *   scoped to a type folder and a kind chosen by the uploader would let a file be
+ *   filed out of the folder that link covers.
+ *
+ *   CLIENT LINKS. A link shares one category, or one type folder inside it, and
+ *   Customer Data is never shareable — that refusal is enforced by the API and by
+ *   a CHECK on the table; what this file does is not offer the button.
  */
 
 type Artifact = {
   id: string;
   category: ArtifactCategoryKey;
+  /** The type folder the server filed this under. */
+  kind: ArtifactKindKey;
+  /** The folder it sat in inside a dropped folder, or null for a loose file. */
+  sourcePath: string | null;
   fileName: string;
   fileType: string;
   size: number | null;
@@ -38,6 +64,30 @@ type Artifact = {
 };
 
 type Category = { key: ArtifactCategoryKey; label: string };
+type Kind = { key: ArtifactKindKey; label: string };
+
+/** What a client link covers: a whole category, or one type folder in it. */
+type ShareScope = { category: ArtifactCategoryKey; kind: ArtifactKindKey | null };
+
+/* One open link, exactly as /api/artifact-shares returns it. The labels and the
+   file count come from the server so this component never has to recompute what
+   a link covers — the link's scope is a fact about the row, not about whatever
+   category tab happens to be open here. */
+type ShareRow = {
+  id: string;
+  token: string;
+  eventId: string;
+  category: ArtifactCategoryKey;
+  categoryLabel: string;
+  kind: ArtifactKindKey | null;
+  kindLabel: string | null;
+  fileCount: number;
+  expiresAt: string;
+  viewCount: number;
+  lastViewedAt: string | null;
+  createdAt: string;
+  creator: { name: string };
+};
 
 type ItemStatus = "queued" | "uploading" | "done" | "error";
 
@@ -53,6 +103,12 @@ type Item = {
   /* Pinned when the file is picked, not read off the active tab at upload time:
      switching tabs mid-batch must not file the rest under another category. */
   category: ArtifactCategoryKey;
+  /** Where the sorter will put it. A preview — the server decides the stored
+   *  kind from the name and type it stores. */
+  kind: ArtifactKindKey;
+  /** Its folder inside the dropped folder, kept so the client page can show the
+   *  files in the shape they were delivered in. Null for a loose file. */
+  sourcePath: string | null;
   status: ItemStatus;
   pct: number;
   error?: string;
@@ -60,7 +116,16 @@ type Item = {
   pending?: Pending;
 };
 
-const UPLOAD_CONCURRENCY = 3;
+/* ONE file in flight at a time, and the overall bar is why.
+ *
+ * The sorter turns this uploader from "a few decks" into "someone dropped a
+ * 300-file delivery folder", and in that batch what the employee needs to know
+ * is how far the BATCH is — a number that only means anything if the files
+ * finish in order rather than three at a time. It also keeps a folder drop from
+ * opening three multipart sessions and three presign calls at once against an
+ * event that may be being uploaded to from another desk. Per-file progress is
+ * unchanged; the batch is simply not raced. */
+const UPLOAD_CONCURRENCY = 1;
 
 /* Registration gets retries of its OWN, before the file-level ones, for the
    reason lib/media-upload.ts spells out at length: by this point the bytes are
@@ -106,6 +171,10 @@ class RegisterFailed extends Error {
    where the picture IS the content. Decks and spreadsheets get their type chip. */
 const THUMBNAIL_CATEGORIES: readonly ArtifactCategoryKey[] = ["CREATIVES", "LAYOUTS"];
 
+/** The expiry windows a client link may be created with. Same ladder as the
+ *  media links, so there is one habit rather than two. */
+const SHARE_DAYS = [2, 5, 7, 14, 21, 30] as const;
+
 const formatBytes = (n: number | null) => {
   if (n === null) return "—";
   if (n < 1024) return `${n} B`;
@@ -121,6 +190,8 @@ const fmtDate = (iso: string) => {
     return iso;
   }
 };
+
+const daysUntil = (iso: string) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000));
 
 const contentTypeOf = (file: File) => file.type || "application/octet-stream";
 
@@ -147,6 +218,19 @@ const messageFrom = async (res: Response, fallback: string) => {
   return typeof said?.error === "string" && said.error ? said.error : fallback;
 };
 
+/* "Already here" is (category, name, size) and nothing cleverer.
+ *
+ * A dropped folder is routinely dropped twice — the courier re-sends it, someone
+ * else has already done it, a batch half-failed — and re-uploading 40 GB to
+ * produce 300 second copies is the expensive mistake. Name and size together are
+ * what the employee can actually see and judge; a content hash would mean
+ * reading every byte in the browser before the upload starts. Rows with no
+ * recorded size never match, because an unknown size is not evidence of
+ * sameness. NUL as the separator so a file called "a\u0000b" cannot forge the
+ * key of another. */
+const sameFileKey = (category: ArtifactCategoryKey, fileName: string, size: number) =>
+  `${category}\u0000${fileName}\u0000${size}`;
+
 /**
  * Records a file whose bytes are already in storage, with retries of its own.
  *
@@ -156,7 +240,15 @@ const messageFrom = async (res: Response, fallback: string) => {
  */
 const registerArtifact = async (
   eventId: string,
-  body: { category: ArtifactCategoryKey; fileUrl: string; fileName: string; fileType: string }
+  body: {
+    category: ArtifactCategoryKey;
+    fileUrl: string;
+    fileName: string;
+    fileType: string;
+    /* The dropped folder's path. Sent, never the kind: the type folder is the
+       server's to decide (see the file header). */
+    sourcePath: string | null;
+  }
 ): Promise<Artifact> => {
   const pending: Pending = { fileUrl: body.fileUrl, fileType: body.fileType };
 
@@ -193,6 +285,7 @@ const registerArtifact = async (
 
 export default function EventArtifacts({ eventId }: { eventId: string }) {
   const [categories, setCategories] = useState<Category[]>(ARTIFACT_CATEGORY_LIST);
+  const [kinds, setKinds] = useState<Kind[]>(ARTIFACT_KIND_LIST);
   const [active, setActive] = useState<ArtifactCategoryKey>(ARTIFACT_CATEGORY_LIST[0].key);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -202,6 +295,17 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [dragging, setDragging] = useState(false);
+  /* The employee's override of the duplicate skip, cleared after every run so a
+     deliberate "yes, again" never silently applies to the next folder. */
+  const [reupload, setReupload] = useState(false);
+  /* How far the BATCH is, in files. Null when nothing is running. */
+  const [run, setRun] = useState<{ total: number; finished: number } | null>(null);
+
+  /* Type folders are collapsible, and open is the default: a category usually
+     holds two or three of them, and collapsing by default would hide the files
+     the panel exists to show. Keyed by category AND kind so collapsing Images
+     under Creatives does not collapse Images under Layouts. */
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [opening, setOpening] = useState<string | null>(null);
@@ -209,7 +313,24 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
 
+  /* ---- client links ---- */
+  const [shareScope, setShareScope] = useState<ShareScope | null>(null);
+  const [shares, setShares] = useState<ShareRow[]>([]);
+  const [shareDays, setShareDays] = useState<number>(7);
+  const [shareLink, setShareLink] = useState("");
+  const [shareExpires, setShareExpires] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [revokeId, setRevokeId] = useState<string | null>(null);
+  const [revokeBusy, setRevokeBusy] = useState(false);
+  const [revokeError, setRevokeError] = useState("");
+
   const fileRef = useRef<HTMLInputElement>(null);
+  /* Written from a ref callback, so it is explicitly nullable — the folder input
+     needs an attribute set on the element itself (see markAsDirectoryInput). */
+  const folderRef = useRef<HTMLInputElement | null>(null);
   /* Which thumbnails have already been asked for, successfully or not. In a ref
      rather than state so a failed signature does not re-request on every
      render — the effect reads it without depending on it. */
@@ -227,6 +348,9 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
       }
       const data = await res.json();
       if (Array.isArray(data.categories) && data.categories.length > 0) setCategories(data.categories);
+      /* The type folders and their ORDER come from the server too, so the
+         listing cannot drift from the enum the rows hold. */
+      if (Array.isArray(data.kinds) && data.kinds.length > 0) setKinds(data.kinds);
       setArtifacts(Array.isArray(data.artifacts) ? data.artifacts : []);
       setLoadError("");
     } catch {
@@ -250,6 +374,73 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
   const queued = items;
   const countOf = (key: ArtifactCategoryKey) => artifacts.filter((a) => a.category === key).length;
   const labelOf = (key: ArtifactCategoryKey) => categories.find((c) => c.key === key)?.label ?? key;
+  const kindLabelOf = (key: ArtifactKindKey) =>
+    kinds.find((k) => k.key === key)?.label ?? ARTIFACT_KIND_LABELS[key] ?? key;
+
+  /* Customer Data is never shareable. The API refuses it and the table has a
+     CHECK constraint, so this is only about not offering a button that would be
+     refused — but it is the difference between a quiet explanation and an error. */
+  const shareable = active !== "CUSTOMER_DATA";
+
+  /* ---- the type folders ----
+     In the server's order, and only the ones that have something in them: a
+     category with four PPTs should show one folder, not ten empty ones. */
+  const groups = useMemo(
+    () =>
+      kinds
+        .map((k) => {
+          const files = inCategory.filter((a) => a.kind === k.key);
+          return {
+            ...k,
+            files,
+            bytes: files.reduce((sum, a) => sum + (a.size ?? 0), 0)
+          };
+        })
+        .filter((g) => g.files.length > 0),
+    [kinds, inCategory]
+  );
+
+  const categoryBytes = inCategory.reduce((sum, a) => sum + (a.size ?? 0), 0);
+
+  /* ---- "already here" ----
+     Rebuilt whenever the list changes, so a file that was just uploaded counts
+     as present for the next drop in the same sitting. */
+  const existingKeys = useMemo(
+    () =>
+      new Set(
+        artifacts
+          .filter((a) => a.size !== null)
+          .map((a) => sameFileKey(a.category, a.fileName, a.size as number))
+      ),
+    [artifacts]
+  );
+
+  const isDuplicate = useCallback(
+    (item: Item) => existingKeys.has(sameFileKey(item.category, item.file.name, item.file.size)),
+    [existingKeys]
+  );
+
+  /**
+   * A duplicate that may actually be DROPPED from the list.
+   *
+   * `item.pending` means the bytes are already in R2 and only the POST is
+   * outstanding, and nothing in this system can ever reclaim an object with no
+   * row (see REGISTER_ATTEMPTS above). Skipping such an item as a duplicate
+   * would delete the only record of what is still owed, so it is never skipped:
+   * it goes through the run and costs the one POST it was always going to cost.
+   * Registration is idempotent on (eventId, fileUrl), so a genuinely duplicate
+   * pending item cannot double-register either.
+   */
+  const isSkippableDuplicate = useCallback(
+    (item: Item) => !item.pending && isDuplicate(item),
+    [isDuplicate]
+  );
+
+  /* What the "already here will be skipped" notice counts — the same predicate
+     the run uses, so the number and the behaviour cannot disagree. */
+  const duplicates = items.filter(
+    (i) => (i.status === "queued" || i.status === "error") && isSkippableDuplicate(i)
+  );
 
   /* Thumbnails for the category on screen, one request each.
      `thumbAsked` is marked when a request SETTLES, not when it is started, and
@@ -288,16 +479,24 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
     );
   }, [active, artifacts, eventId]);
 
-  /* ---- picking files ---- */
-  const addFiles = (files: File[]) => {
-    if (files.length === 0) return;
+  /* ---- picking files ----
+     Files or a whole folder, from a drag, the file picker or the folder picker —
+     all three arrive here as DroppedFile, which is a file plus the folder it sat
+     in (lib/file-drop.ts). */
+  const addFiles = (dropped: DroppedFile[]) => {
+    if (dropped.length === 0) return;
     setNotice("");
     setItems((prev) => [
       ...prev,
-      ...files.map((file, i) => ({
+      ...dropped.map(({ file, path }, i) => ({
         id: `${Date.now()}-${prev.length + i}-${file.name}`,
         file,
         category: active,
+        /* The preview of where the sorter will file it. Computed here only so
+           the employee can see the answer before the upload; the stored kind is
+           the server's, from the name and type it stores. */
+        kind: kindForFile(file.name, file.type),
+        sourcePath: path || null,
         status: "queued" as ItemStatus,
         pct: 0
       }))
@@ -308,8 +507,10 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
     e.preventDefault();
     setDragging(false);
     if (busy) return;
-    // Plain files only: an artifact has a category, not a folder structure.
-    addFiles(Array.from(e.dataTransfer.files));
+    /* Started synchronously, and not awaited here: webkitGetAsEntry is only
+       valid while the DataTransfer is live, so the walk has to begin inside the
+       handler (readDataTransfer collects the entries before its first await). */
+    void readDataTransfer(e.dataTransfer).then(addFiles);
   };
 
   const patch = (id: string, next: Partial<Item>) =>
@@ -321,13 +522,30 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
      Failures stay in the list as "error" so pressing Upload again retries only
      those — the same contract EventMedia's uploader has. */
   const handleUpload = async () => {
-    const pending = items.filter((i) => i.status === "queued" || i.status === "error");
+    const waiting = items.filter((i) => i.status === "queued" || i.status === "error");
+    /* The skip is applied HERE rather than when the files are picked, so the
+       employee can see what will be skipped, tick the override, and press
+       Upload without re-dropping the folder. */
+    const skipped = reupload ? [] : waiting.filter(isSkippableDuplicate);
+    const pending = reupload ? waiting : waiting.filter((i) => !isSkippableDuplicate(i));
+
     if (pending.length === 0) {
-      setNotice("Add files first.");
+      setNotice(
+        skipped.length > 0
+          ? `All ${skipped.length} file${skipped.length !== 1 ? "s are" : " is"} already here. Tick “Upload them again anyway” to send ${skipped.length !== 1 ? "them" : "it"}.`
+          : "Add files first."
+      );
       return;
     }
+
+    if (skipped.length > 0) {
+      const gone = new Set(skipped.map((i) => i.id));
+      setItems((prev) => prev.filter((i) => !gone.has(i.id)));
+    }
+
     setBusy(true);
     setNotice("");
+    setRun({ total: pending.length, finished: 0 });
 
     const queue = [...pending];
     let failures = 0;
@@ -366,7 +584,8 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
                to /api/uploads/multipart, and `reservation` is what makes the
                parts land on the key presign already minted rather than a fresh
                one. relativePath is empty because artifact keys carry their
-               category instead of a folder. */
+               category instead of a folder — the dropped folder survives as
+               sourcePath on the row, not in the key. */
             landedUrl = await uploadFile(
               item.file,
               {
@@ -390,7 +609,8 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
               category: item.category,
               fileUrl: landedUrl,
               fileName: item.file.name,
-              fileType
+              fileType,
+              sourcePath: item.sourcePath
             })
           );
 
@@ -413,6 +633,11 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
                 ? `${said} — press Upload to save it; the file won't be sent again.`
                 : said
           });
+        } finally {
+          /* One failure does not stop the batch, and the overall bar counts
+             settled files rather than successful ones — otherwise it would stall
+             on a file nobody is waiting for any more. */
+          setRun((prev) => (prev ? { ...prev, finished: prev.finished + 1 } : prev));
         }
       }
     };
@@ -431,11 +656,15 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
     }
 
     setBusy(false);
+    setRun(null);
+    setReupload(false);
     const ok = pending.length - failures;
+    const skippedNote =
+      skipped.length > 0 ? ` ${skipped.length} already here ${skipped.length !== 1 ? "were" : "was"} skipped.` : "";
     setNotice(
-      failures === 0
+      (failures === 0
         ? `${ok} file${ok !== 1 ? "s" : ""} uploaded.`
-        : `${ok} uploaded, ${failures} failed. Press Upload again to retry the failures.`
+        : `${ok} uploaded, ${failures} failed. Press Upload again to retry the failures.`) + skippedNote
     );
     // Successes are cleared so the list is only ever what still needs doing.
     setItems((prev) => prev.filter((i) => i.status !== "done"));
@@ -468,7 +697,14 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
     setDeleting(true);
     setDeleteError("");
     try {
-      const res = await fetch(`/api/events/${eventId}/artifacts/${deleteTarget.id}`, { method: "DELETE" });
+      /* The typed word travels in the body and is checked again server side —
+         this endpoint is reachable without the dialog, so the dialog is the
+         humane half of that check and never the check itself. */
+      const res = await fetch(`/api/events/${eventId}/artifacts/${deleteTarget.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: "CONFIRM" })
+      });
       if (!res.ok) {
         setDeleteError(await messageFrom(res, "Could not delete that file."));
         return;
@@ -482,7 +718,119 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
     }
   };
 
-  const activeLabel = categories.find((c) => c.key === active)?.label ?? active;
+  /* ---- client links ---- */
+  const scopeLabel = (scope: ShareScope) =>
+    scope.kind ? `${labelOf(scope.category)} / ${kindLabelOf(scope.kind)}` : labelOf(scope.category);
+
+  const rowScopeLabel = (row: ShareRow) =>
+    row.kindLabel ? `${row.categoryLabel} / ${row.kindLabel}` : row.categoryLabel;
+
+  const loadShares = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/artifact-shares?eventId=${encodeURIComponent(eventId)}`);
+      if (!res.ok) {
+        /* Said out loud rather than swallowed: an empty list and a list that
+           could not be read look identical, and the second one must not read as
+           "there are no links". Creating one still works. */
+        setShareError(await messageFrom(res, "Could not load the existing links."));
+        return;
+      }
+      const data = await res.json();
+      setShares(Array.isArray(data.shares) ? data.shares : []);
+    } catch {
+      setShareError("Could not load the existing links. Check your connection and try again.");
+    }
+  }, [eventId]);
+
+  const openShare = (scope: ShareScope) => {
+    setShareScope(scope);
+    setShareLink("");
+    setShareExpires(null);
+    setShareError("");
+    setShareDays(7);
+    setCopied(false);
+    setCopiedId(null);
+    setRevokeId(null);
+    setRevokeError("");
+    void loadShares();
+  };
+
+  const closeShare = () => {
+    if (shareBusy || revokeBusy) return;
+    setShareScope(null);
+  };
+
+  const createShare = async () => {
+    if (!shareScope) return;
+    setShareBusy(true);
+    setShareError("");
+    setCopied(false);
+    try {
+      const res = await fetch("/api/artifact-shares", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId,
+          category: shareScope.category,
+          kind: shareScope.kind,
+          days: shareDays
+        })
+      });
+      if (!res.ok) {
+        setShareError(await messageFrom(res, "Could not create that link."));
+        return;
+      }
+      const { share } = (await res.json()) as { share: ShareRow };
+      setShareLink(`${window.location.origin}/files/${share.token}`);
+      setShareExpires(share.expiresAt);
+      /* Prepended rather than reloaded: the list is newest-first and the server
+         has just handed us the row it created. */
+      setShares((prev) => [share, ...prev.filter((s) => s.id !== share.id)]);
+    } catch {
+      setShareError("Could not create that link. Check your connection and try again.");
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  /* "Delete" in the UI; the row is soft-revoked server side so the record of
+     what was shared with whom survives the link stopping working. */
+  const revokeShare = async (id: string) => {
+    setRevokeBusy(true);
+    setRevokeError("");
+    try {
+      const res = await fetch(`/api/artifact-shares?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        setRevokeError(await messageFrom(res, "Could not delete that link."));
+        return;
+      }
+      setShares((prev) => prev.filter((s) => s.id !== id));
+      setRevokeId(null);
+    } catch {
+      setRevokeError("Could not delete that link. Check your connection and try again.");
+    } finally {
+      setRevokeBusy(false);
+    }
+  };
+
+  const copyText = async (text: string, mark: () => void) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      mark();
+    } catch {
+      /* The field is read-only and selectable, which is the fallback. */
+      setShareError("Could not reach the clipboard — select the link and copy it.");
+    }
+  };
+
+  const activeLabel = labelOf(active);
+
+  /* The in-flight file's own progress, folded into the batch bar so it moves
+     during a single large file rather than only between files. */
+  const uploadingPct = items.find((i) => i.status === "uploading")?.pct ?? 0;
+  const overallPct = run
+    ? Math.min(100, Math.round(((run.finished + uploadingPct / 100) / run.total) * 100))
+    : 0;
 
   return (
     <section className="panel" style={{ marginTop: 16 }}>
@@ -490,8 +838,8 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
         <div>
           <h2>Event Artifacts</h2>
           <p className="muted">
-            Decks, flows, creatives, layouts and customer data for this event. Everyone on the team can see and
-            upload; you can delete your own files.
+            Decks, flows, creatives, layouts and customer data for this event. Drop a whole folder and every file
+            is filed by type. Everyone on the team can see and upload; you can delete your own files.
           </p>
         </div>
       </div>
@@ -519,6 +867,34 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
           </p>
         )}
 
+        {/* The category header: what is in it, and the one action that applies to
+            the whole of it. Customer Data gets the explanation instead of the
+            button — see `shareable`. */}
+        <div className="ea-scope">
+          <span className="ea-scope-label">
+            {activeLabel}
+            <span className="ea-scope-meta">
+              {inCategory.length} file{inCategory.length !== 1 ? "s" : ""}
+              {categoryBytes > 0 ? ` · ${formatBytes(categoryBytes)}` : ""}
+            </span>
+          </span>
+          {/* The button is not disabled on an empty category: the link covers
+              whatever the category holds when the client opens it, so minting
+              one before tonight's drop is a real way to work — and the dialog is
+              also where this event's other open links are listed. */}
+          {shareable ? (
+            <button
+              className="btn-outline ea-scope-action"
+              type="button"
+              onClick={() => openShare({ category: active, kind: null })}
+            >
+              Client link
+            </button>
+          ) : (
+            <span className="muted ea-scope-note">Customer Data can&rsquo;t be shared with clients</span>
+          )}
+        </div>
+
         <div
           className={`dropzone ea-dropzone${dragging ? " dropzone-active" : ""}`}
           onDragOver={(e) => {
@@ -528,14 +904,18 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
         >
-          <strong>Drop files here to add them to {activeLabel}</strong>
+          <strong>Drop files or a whole folder here to add them to {activeLabel}</strong>
           <span className="muted">
-            Any number of files, any type. Large files upload in parts, so a dropped connection retries that part
-            rather than starting over.
+            Every file is filed by type — PPTs, AI files, images, videos, Excel — into a type folder inside{" "}
+            {activeLabel}. The folder a file came from is kept as a label. Large files upload in parts, so a
+            dropped connection retries that part rather than starting over.
           </span>
           <div className="claims-actions" style={{ justifyContent: "center", marginTop: 4 }}>
             <button className="btn-outline" type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
-              Upload files
+              Select files
+            </button>
+            <button className="btn-outline" type="button" disabled={busy} onClick={() => folderRef.current?.click()}>
+              Select a folder
             </button>
           </div>
         </div>
@@ -546,13 +926,59 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
           multiple
           style={{ display: "none" }}
           onChange={(e) => {
-            addFiles(Array.from(e.target.files ?? []));
+            addFiles(readFileInput(e.target.files));
+            e.target.value = "";
+          }}
+        />
+        {/* webkitdirectory is set through a ref because it is absent from the
+            React typings (lib/file-drop.ts markAsDirectoryInput). */}
+        <input
+          ref={(el) => {
+            folderRef.current = el;
+            markAsDirectoryInput(el);
+          }}
+          type="file"
+          multiple
+          style={{ display: "none" }}
+          onChange={(e) => {
+            addFiles(readFileInput(e.target.files));
             e.target.value = "";
           }}
         />
 
         {queued.length > 0 && (
           <>
+          {duplicates.length > 0 && (
+            <div className="ea-dupes">
+              <span>
+                {duplicates.length} file{duplicates.length !== 1 ? "s" : ""} already here will be skipped.
+              </span>
+              <label className="checkbox-option ea-dupes-override">
+                <input
+                  type="checkbox"
+                  checked={reupload}
+                  disabled={busy}
+                  onChange={(e) => setReupload(e.target.checked)}
+                />
+                Upload them again anyway
+              </label>
+            </div>
+          )}
+
+          {run && (
+            <div className="ea-overall">
+              <div className="ea-overall-head">
+                <span>
+                  Uploading {Math.min(run.finished + 1, run.total)} of {run.total}
+                </span>
+                <span>{overallPct}%</span>
+              </div>
+              <span className="ea-overall-bar">
+                <span style={{ width: `${overallPct}%` }} />
+              </span>
+            </div>
+          )}
+
           <div className="uploader-list">
             <div className="uploader-list-head">
               <span>
@@ -560,14 +986,24 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
               </span>
               <span>{formatBytes(queued.reduce((s, i) => s + i.file.size, 0))}</span>
             </div>
-            {queued.map((item) => (
-              <div key={item.id} className={`uploader-row uploader-${item.status}`}>
+            {queued.map((item) => {
+              const skipping = !reupload && (item.status === "queued" || item.status === "error") && isSkippableDuplicate(item);
+              return (
+              <div key={item.id} className={`uploader-row uploader-${item.status}${skipping ? " ea-row-skip" : ""}`}>
                 {/* The chip rides inside the name cell on purpose: .uploader-row
                     is a four-column grid shared with the other uploaders, and a
-                    fifth child would shift every one of their rows. */}
-                <span className="uploader-name" title={`${item.file.name} · ${labelOf(item.category)}`}>
-                  <span className="ea-queue-cat">{labelOf(item.category)}</span>
+                    fifth child would shift every one of their rows. It names
+                    both halves of the destination — the category the file was
+                    dropped on, and the type folder the sorter will put it in. */}
+                <span
+                  className="uploader-name"
+                  title={`${item.sourcePath ? `${item.sourcePath}/` : ""}${item.file.name} → ${labelOf(item.category)} / ${kindLabelOf(item.kind)}`}
+                >
+                  <span className="ea-queue-cat">
+                    {labelOf(item.category)} › {kindLabelOf(item.kind)}
+                  </span>
                   {item.file.name}
+                  {item.sourcePath && <span className="ea-queue-path"> {item.sourcePath}</span>}
                 </span>
                 <span className="uploader-size">
                   {formatBytes(item.file.size)}
@@ -576,7 +1012,7 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
                 {/* titled because a failure's full sentence is wider than the
                     cell: .uploader-error .uploader-state ellipsises at 190px. */}
                 <span className="uploader-state" title={item.error ?? undefined}>
-                  {item.status === "queued" && "Queued"}
+                  {item.status === "queued" && (skipping ? "Already here" : "Queued")}
                   {item.status === "uploading" && `${item.pct}%`}
                   {item.status === "done" && "Uploaded"}
                   {item.status === "error" && (item.error ?? "Failed")}
@@ -597,7 +1033,8 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
                   </button>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
           {/* Outside the list: it scrolls past 260px, and the button that starts
               the batch must not scroll away with it. */}
@@ -613,124 +1050,326 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
 
         {loading ? (
           <p className="muted">Loading artifacts…</p>
-        ) : inCategory.length === 0 ? (
+        ) : groups.length === 0 ? (
           <div className="empty-state">No {activeLabel.toLowerCase()} files yet.</div>
         ) : (
-          <ul className="ea-list">
-            {inCategory.map((a) => {
-              const thumb = thumbs[a.id];
-              return (
-                <li key={a.id} className="ea-row">
-                  <span className="ea-icon" aria-hidden="true">
-                    {thumb ? (
-                      /* A signed URL lives ten minutes, so one held across a long
-                         sitting eventually 403s. Dropping it here — from the map
-                         and from `thumbAsked` — is what lets the effect mint a
-                         fresh one instead of leaving a broken image. */
-                      <img
-                        src={thumb}
-                        alt=""
-                        loading="lazy"
-                        onError={() => {
-                          thumbAsked.current.delete(a.id);
-                          setThumbs((prev) => {
-                            const next = { ...prev };
-                            delete next[a.id];
-                            return next;
-                          });
-                        }}
-                      />
-                    ) : (
-                      <span className="ea-ext">{extensionOf(a.fileName)}</span>
-                    )}
-                  </span>
-                  <span className="ea-main">
-                    <span className="ea-name" title={a.fileName}>
-                      {a.fileName}
+          groups.map((group) => {
+            const key = `${active}:${group.key}`;
+            const shut = collapsed[key] === true;
+            return (
+              <div className="ea-group" key={key}>
+                <div className="ea-group-head">
+                  <button
+                    className="ea-group-toggle"
+                    type="button"
+                    aria-expanded={!shut}
+                    onClick={() => setCollapsed((prev) => ({ ...prev, [key]: !shut }))}
+                  >
+                    <span className="ea-caret" aria-hidden="true">
+                      {shut ? "▸" : "▾"}
                     </span>
-                    <span className="ea-meta">
-                      {formatBytes(a.size)} · {a.uploadedBy.name} · {fmtDate(a.createdAt)}
+                    <span className="ea-group-name">{group.label}</span>
+                    <span className="ea-group-meta">
+                      {group.files.length} file{group.files.length !== 1 ? "s" : ""}
+                      {group.bytes > 0 ? ` · ${formatBytes(group.bytes)}` : ""}
                     </span>
-                  </span>
-                  <span className="ea-actions">
-                    {isInlineViewableType(a.fileType) && (
-                      <button
-                        className="edit-btn"
-                        type="button"
-                        disabled={opening === a.id}
-                        onClick={() => open(a, "view")}
-                      >
-                        View
-                      </button>
-                    )}
+                  </button>
+                  {shareable && (
                     <button
                       className="edit-btn"
                       type="button"
-                      disabled={opening === a.id}
-                      onClick={() => open(a, "download")}
+                      onClick={() => openShare({ category: active, kind: group.key })}
                     >
-                      Download
+                      Client link
                     </button>
-                    {a.canDelete && (
-                      <button
-                        className="edit-btn ea-delete"
-                        type="button"
-                        onClick={() => {
-                          setDeleteError("");
-                          setDeleteTarget(a);
-                        }}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+                  )}
+                </div>
+
+                {!shut && (
+                  <ul className="ea-list">
+                    {group.files.map((a) => {
+                      const thumb = thumbs[a.id];
+                      return (
+                        <li key={a.id} className="ea-row">
+                          <span className="ea-icon" aria-hidden="true">
+                            {thumb ? (
+                              /* A signed URL lives ten minutes, so one held across a long
+                                 sitting eventually 403s. Dropping it here — from the map
+                                 and from `thumbAsked` — is what lets the effect mint a
+                                 fresh one instead of leaving a broken image. */
+                              <img
+                                src={thumb}
+                                alt=""
+                                loading="lazy"
+                                onError={() => {
+                                  thumbAsked.current.delete(a.id);
+                                  setThumbs((prev) => {
+                                    const next = { ...prev };
+                                    delete next[a.id];
+                                    return next;
+                                  });
+                                }}
+                              />
+                            ) : (
+                              <span className="ea-ext">{extensionOf(a.fileName)}</span>
+                            )}
+                          </span>
+                          <span className="ea-main">
+                            <span className="ea-name" title={a.fileName}>
+                              {a.fileName}
+                            </span>
+                            <span className="ea-meta">
+                              {formatBytes(a.size)} · {a.uploadedBy.name} · {fmtDate(a.createdAt)}
+                            </span>
+                            {/* The folder it was delivered in. Quiet, because the
+                                type folder above is where it actually lives — this
+                                is only how to recognise it in the delivery. */}
+                            {a.sourcePath && (
+                              <span className="ea-source" title={a.sourcePath}>
+                                from {a.sourcePath}
+                              </span>
+                            )}
+                          </span>
+                          <span className="ea-actions">
+                            {isInlineViewableType(a.fileType) && (
+                              <button
+                                className="edit-btn"
+                                type="button"
+                                disabled={opening === a.id}
+                                onClick={() => open(a, "view")}
+                              >
+                                View
+                              </button>
+                            )}
+                            <button
+                              className="edit-btn"
+                              type="button"
+                              disabled={opening === a.id}
+                              onClick={() => open(a, "download")}
+                            >
+                              Download
+                            </button>
+                            {a.canDelete && (
+                              <button
+                                className="edit-btn ea-delete"
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError("");
+                                  setDeleteTarget(a);
+                                }}
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
 
-      {/* Deletion removes the object from storage as well as hiding the row, so
-          it is confirmed rather than fired straight off the list. Backdrop
-          dismiss is off while the request is in flight: closing mid-delete would
-          hide the outcome, the server's refusal included. */}
-      {deleteTarget && (
-        <div
-          className="modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => {
-            if (!deleting) setDeleteTarget(null);
-          }}
-        >
-          <div className="modal-card" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-            <h3>Delete file</h3>
-            <p>Delete {deleteTarget.fileName}? This removes the file for everyone.</p>
-            {deleteError && (
-              <p className="auth-error" role="alert">
-                {deleteError}
-              </p>
-            )}
-            <div className="modal-actions">
-              <button
-                className="btn-outline hover-text"
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-primary"
-                type="button"
-                onClick={confirmDelete}
-                disabled={deleting}
-                style={{ background: "var(--red)" }}
-              >
-                {deleting ? "Deleting…" : "Delete file"}
+      {/* Deletion removes the object from storage as well as hiding the row, and
+          there is no undo, so the word has to be typed — the same dialog, and the
+          same word, as deleting an event's photos and videos. The server asks for
+          it too; this is the humane half of that check. */}
+      <TypedConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete file"
+        body={
+          <>
+            <p>
+              Delete <strong>{deleteTarget?.fileName}</strong>? This removes the file for everyone, and any client
+              link covering it stops showing it.
+            </p>
+            <p className="muted">It cannot be undone.</p>
+          </>
+        }
+        confirmLabel="Delete file"
+        busy={deleting}
+        error={deleteError}
+        onConfirm={confirmDelete}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      />
+
+      {/* ---------------- Client link dialog ---------------- */}
+      {shareScope && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" onClick={closeShare}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="claims-header">
+              <h3>Client link</h3>
+              <button className="link-button" type="button" onClick={closeShare} disabled={shareBusy || revokeBusy}>
+                Close
               </button>
             </div>
+
+            <p className="muted">
+              Anyone with the link can view and download these files. No sign-in, and nothing else about the event
+              — no staff names, no other category — is shown.
+            </p>
+
+            <label className="auth-label">What this link shares</label>
+            <p className="ea-share-scope">{scopeLabel(shareScope)}</p>
+
+            <label className="auth-label" htmlFor="ea-share-days">
+              Expires after
+            </label>
+            <select
+              id="ea-share-days"
+              className="input select"
+              value={shareDays}
+              onChange={(e) => {
+                setShareDays(Number(e.target.value));
+                /* The link already on screen was minted for the old window, so
+                   it must not sit under a changed expiry. */
+                setShareLink("");
+                setShareExpires(null);
+              }}
+              disabled={shareBusy}
+            >
+              {SHARE_DAYS.map((d) => (
+                <option key={d} value={d}>
+                  {d} days{d === 2 ? " (minimum)" : d === 30 ? " (maximum)" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="cell-meta">Pick the shortest window the client actually needs.</span>
+
+            {shareError && (
+              <p className="auth-error" role="alert">
+                {shareError}
+              </p>
+            )}
+
+            {shareLink && (
+              <>
+                <label className="auth-label" htmlFor="ea-share-link">
+                  Link
+                </label>
+                <input
+                  id="ea-share-link"
+                  className="input share-link-field"
+                  readOnly
+                  value={shareLink}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                {shareExpires && (
+                  <span className="cell-meta">
+                    Stops working{" "}
+                    {new Date(shareExpires).toLocaleString("en-IN", {
+                      day: "numeric",
+                      month: "short",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12: true
+                    })}
+                    . You can delete it earlier from the list below.
+                  </span>
+                )}
+              </>
+            )}
+
+            <div className="modal-actions">
+              {shareLink && (
+                <button className="btn-outline" type="button" onClick={() => copyText(shareLink, () => setCopied(true))}>
+                  {copied ? "Copied" : "Copy link"}
+                </button>
+              )}
+              <button className="btn-primary" type="button" onClick={createShare} disabled={shareBusy}>
+                {shareBusy ? "Creating…" : shareLink ? "Create another link" : "Create link"}
+              </button>
+            </div>
+
+            {/* Every open link for this event, whatever it covers — so the
+                reflex is to reuse one rather than mint a third for the same
+                folder, and so withdrawing one is where they are listed. */}
+            {shares.length > 0 && (
+              <div className="share-list">
+                <div className="share-list-head">Open links for this event</div>
+                {shares.map((s) => {
+                  const left = daysUntil(s.expiresAt);
+                  const confirming = revokeId === s.id;
+                  return (
+                    <div key={s.id} className="share-row">
+                      <div className="share-row-main">
+                        <strong>{rowScopeLabel(s)}</strong>
+                        <span className="muted">
+                          {s.fileCount} file{s.fileCount !== 1 ? "s" : ""} · {s.creator.name} · expires in {left} day
+                          {left !== 1 ? "s" : ""} ·{" "}
+                          {s.viewCount === 0 ? "not opened yet" : `opened ${s.viewCount}×`}
+                        </span>
+                        {confirming && revokeError && (
+                          <span className="auth-error" role="alert">
+                            {revokeError}
+                          </span>
+                        )}
+                      </div>
+                      <div className="share-row-actions">
+                        {confirming ? (
+                          /* Confirmed in place rather than in a second modal
+                             over this one: the row being withdrawn is the row
+                             under the cursor, which a stacked dialog would
+                             cover. */
+                          <>
+                            <button
+                              className="edit-btn"
+                              type="button"
+                              disabled={revokeBusy}
+                              onClick={() => {
+                                setRevokeId(null);
+                                setRevokeError("");
+                              }}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              className="edit-btn ea-delete"
+                              type="button"
+                              disabled={revokeBusy}
+                              onClick={() => void revokeShare(s.id)}
+                            >
+                              {revokeBusy ? "Deleting…" : "Confirm"}
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              className="edit-btn"
+                              type="button"
+                              onClick={() =>
+                                copyText(`${window.location.origin}/files/${s.token}`, () => {
+                                  setCopiedId(s.id);
+                                  setTimeout(() => setCopiedId(null), 2500);
+                                })
+                              }
+                            >
+                              {copiedId === s.id ? "Copied" : "Copy"}
+                            </button>
+                            <button
+                              className="edit-btn"
+                              type="button"
+                              disabled={revokeBusy}
+                              onClick={() => {
+                                setRevokeError("");
+                                setRevokeId(s.id);
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

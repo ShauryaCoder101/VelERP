@@ -1,0 +1,65 @@
+/* TypedConfirmDialog.
+ *
+ * Almost nothing here: the dialog is .modal-overlay / .modal-card / .modal-actions
+ * / .input / .btn-danger from globals.css, so it looks like every other modal in
+ * the ERP. What these rules add is the one thing it does differently — the word
+ * that has to be typed, set in a way that makes clear it is a literal string to
+ * reproduce rather than a sentence to read. */
+
+.tc-card {
+  /* Narrower than the 460px default: a destructive confirmation should read as
+     one short sentence and one field, not as a form. */
+  max-width: 400px;
+}
+
+.tc-body {
+  font-size: 13.5px;
+  color: var(--ink-body);
+  line-height: 1.5;
+}
+
+.tc-body p { margin: 0 0 6px; }
+.tc-body p:last-child { margin-bottom: 0; }
+
+.tc-prompt {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+
+/* The literal word, in the same monospaced, letter-spaced treatment as the
+   input below it, so what to type and where to type it read as one pair. */
+.tc-word {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--red-deep);
+  background: var(--red-wash);
+  border: 1px solid var(--red-rule);
+  border-radius: var(--r-sm);
+  padding: 1px 5px;
+}
+
+.tc-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  /* Never autocompleted into a match by the browser, and never shortened by a
+     narrow viewport into something that cannot be checked against the word. */
+  text-transform: none;
+}
+
+/* 375px: the overlay's 24px gutters plus the card's 22px padding leave a 283px
+   field, which is enough — but the two buttons stop fitting side by side with
+   any longer confirm label, so they stack and the destructive one sits last. */
+@media (max-width: 420px) {
+  .tc-card { max-width: 100%; }
+
+  .tc-card .modal-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .tc-card .modal-actions button { width: 100%; }
+}

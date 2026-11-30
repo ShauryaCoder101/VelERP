@@ -66,9 +66,116 @@
   color: var(--red-deep);
 }
 
+/* ── Category header ───────────────────────────────────────── */
+
+/* What the open category holds, and the one action that covers the whole of it.
+   Between the tabs and the dropzone because it belongs to the category rather
+   than to either — and because Customer Data's "can't be shared" line has to sit
+   exactly where every other category's button does, so the absence reads as an
+   answer rather than as a missing control. */
+.ea-scope {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+
+.ea-scope-label {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ea-scope-meta {
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+
+.ea-scope-action { margin-left: auto; }
+
+.ea-scope-note {
+  margin-left: auto;
+  font-size: 11.5px;
+  text-align: right;
+}
+
 /* ── Dropzone and queue ────────────────────────────────────── */
 
 .ea-dropzone { margin-bottom: 4px; }
+
+/* The "already here" notice. Quiet rather than alarming: skipping is the right
+   answer almost every time a folder is dropped twice, so this states what will
+   happen and offers the override next to it rather than asking a question. */
+.ea-dupes {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: var(--gray-50);
+  font-size: 12.5px;
+  color: var(--ink-body);
+}
+
+.ea-dupes-override {
+  margin-left: auto;
+  font-size: 12.5px;
+}
+
+/* ── The batch bar ─────────────────────────────────────────── */
+
+/* The per-file bars live in each row; this is the one for the whole drop, which
+   is the only number that means anything when 300 files are going up. */
+.ea-overall { margin-top: 8px; }
+
+.ea-overall-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 5px;
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.ea-overall-bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--gray-200);
+  overflow: hidden;
+}
+
+.ea-overall-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--red);
+  transition: width 0.15s linear;
+}
+
+/* A queued file that the skip will leave behind — dimmed, not struck out: it is
+   still in the list because the override can bring it back. */
+.ea-row-skip .uploader-name,
+.ea-row-skip .uploader-size,
+.ea-row-skip .uploader-state {
+  color: var(--ink-faint);
+}
+
+/* The folder a queued file came from, after its name. */
+.ea-queue-path {
+  font-size: 11px;
+  color: var(--ink-faint);
+}
 
 .ea-queue-actions {
   display: flex;
@@ -97,6 +204,68 @@
   vertical-align: 1px;
 }
 
+/* ── Type folders ──────────────────────────────────────────── */
+
+/* The sorter's output: one of these per non-empty type folder inside the open
+   category. It carries the border and the corners so the head and the file list
+   read as one object — the list below drops its own. */
+.ea-group {
+  margin-top: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.ea-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  background: var(--gray-50);
+}
+
+/* The whole label is the toggle, not a 12px caret: this row is pressed far more
+   often than anything else in the panel. */
+.ea-group-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.ea-caret {
+  flex: 0 0 auto;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--ink-faint);
+}
+
+.ea-group-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ea-group-toggle:hover .ea-group-name { color: var(--red-deep); }
+
+.ea-group-meta {
+  flex: 0 0 auto;
+  font-family: var(--font-mono), monospace;
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+
 /* ── The file list ─────────────────────────────────────────── */
 
 .ea-list {
@@ -105,6 +274,15 @@
   padding: 0;
   border: 1px solid var(--rule);
   border-radius: var(--r);
+}
+
+/* Inside a type folder the group owns the frame, so the list gives up its own
+   and keeps only the rule that separates it from the head. */
+.ea-group .ea-list {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  border-top: 1px solid var(--rule);
 }
 
 .ea-row {
@@ -171,6 +349,26 @@
   color: var(--ink-faint);
 }
 
+/* The folder the file was delivered in. Below the metadata and quieter than it:
+   the type folder above is where the file actually lives, and this is only how
+   to recognise it in the delivery it came from. */
+.ea-source {
+  font-size: 11px;
+  color: var(--ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What a client link covers, in the dialog that mints it. Stated rather than
+   chosen: the scope is whichever button was pressed. */
+.ea-share-scope {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .ea-actions {
   display: flex;
   align-items: center;
@@ -198,4 +396,24 @@
   }
 
   .ea-tab { padding: 9px 11px; }
+
+  /* At 375px the category header cannot keep its action on the same line as the
+     label, and `margin-left: auto` would leave it stranded at the right edge of
+     its own row. Both halves go full width instead. */
+  .ea-scope-action,
+  .ea-scope-note,
+  .ea-dupes-override {
+    margin-left: 0;
+    text-align: left;
+  }
+
+  .ea-scope-action { width: 100%; }
+
+  /* The chip, the name and the dropped-folder path share one cell, so on a phone
+     the path goes to its own line rather than pushing the name out of sight. */
+  .ea-queue-path {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }

@@ -1,0 +1,131 @@
+/* Styles owned by EventMedia.tsx — only the deletion controls.
+ *
+ * Everything else this panel paints (the panel shell, the dropzone, the upload
+ * rows, the folder headings, .photo-gallery, .photo-thumb, the lightbox and the
+ * modals) is in globals.css and shared with the client gallery and the
+ * photographer pages, so none of it belongs here. Its own file rather than rules
+ * in globals.css for the reason event-artifacts.css gives: globals.css is loaded
+ * by every screen in the ERP, and an `.em-pick` there would be a rule the whole
+ * app has to carry for one panel the Managing Director alone sees. */
+
+/* ── The tile wrapper ──────────────────────────────────────────
+   .photo-thumb is itself a <button>, so the tick box cannot live inside it. The
+   wrapper takes its place as the grid item and the thumbnail fills it; the
+   controls are siblings, which also puts them outside the thumbnail's
+   overflow: hidden. */
+.em-tile {
+  position: relative;
+  min-width: 0;
+}
+
+.em-tile > .photo-thumb {
+  display: block;
+  width: 100%;
+}
+
+/* Selected reads as a red frame rather than a tint: the thumbnail is the
+   content, and dimming or colouring it would misrepresent the photo. */
+.em-tile-picked > .photo-thumb {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px var(--red-wash);
+}
+
+/* ── The tick box ──────────────────────────────────────────────
+   Top left, on its own opaque chip: a bare checkbox over a photograph is
+   invisible against half the images in any shoot. */
+.em-pick {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 28px, so the hit area clears the 24px minimum on a phone without covering
+     the thumbnail. */
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--rule);
+  cursor: pointer;
+  transition: border-color var(--t);
+}
+
+.em-pick:hover { border-color: var(--red); }
+
+.em-pick input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--red);
+  cursor: pointer;
+}
+
+.em-pick input:disabled { cursor: not-allowed; }
+
+/* The label text is for screen readers only — the box is captioned by the file
+   name it sits on, which is already in the tile's title. */
+.em-pick-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── The selection bar ─────────────────────────────────────────
+   Appears only once something is ticked, and is washed red so it never reads as
+   part of the ordinary gallery chrome. */
+.em-selectbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--red-rule);
+  background: var(--red-wash);
+  border-radius: var(--r);
+}
+
+.em-selectbar-count {
+  font-size: 12.5px;
+  color: var(--ink-body);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.em-selectbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+/* ── The lightbox's own delete ─────────────────────────────────
+   Inside .lightbox-caption, which sits on the dark overlay, so it inherits
+   .lightbox-link's underline and only changes colour. */
+.em-delete-link {
+  color: var(--red);
+}
+
+.em-delete-link:hover { color: var(--white); }
+
+/* The typed confirmation has to clear the viewer (z-index 80) and the lightbox
+   (90) it can be opened from. Set here rather than inline on the dialog, which
+   is shared with screens that have no layers to clear. */
+.em-confirm-layer .modal-overlay {
+  z-index: 100;
+}
+
+/* 375px: the bar stacks, and the buttons go full width so the destructive one is
+   not a 60px target beside a photo. */
+@media (max-width: 420px) {
+  .em-selectbar { align-items: stretch; }
+  .em-selectbar-actions { justify-content: space-between; }
+  .em-selectbar-actions .btn-danger { flex: 1; }
+}

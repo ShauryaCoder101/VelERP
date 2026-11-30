@@ -6,20 +6,64 @@ import "./client-links.css";
 
 /* Every open client link in the business, on one page.
 
-   Links are minted per event, from the event page and now by photographers too,
-   which means nobody has a view of what is currently out in the world. This is
-   that view: what is shared, with whose name on it, and how long it has left.
+   Two kinds of link land here, and the distinction matters because they give
+   away different things:
 
-   Open only — the API filters to revokedAt null and expiresAt in the future, so
-   an empty table genuinely means nothing is shared right now. */
+     Photos & videos   /share/<token>  — an event's media gallery (MediaShare)
+     Files             /files/<token>  — one artifact category, or one type
+                                         folder inside it (ArtifactShare)
 
-type ClientLink = {
+   They are listed together rather than on two tabs for the reason this page
+   exists at all: the question staff ask is "what is out in the world right
+   now", and splitting the answer in two is how you end up withdrawing the
+   gallery and forgetting the deck. The Shares column is what tells them apart,
+   and Copy and Delete know which API each row belongs to.
+
+   Open only — both APIs filter to revokedAt null and expiresAt in the future,
+   so an empty table genuinely means nothing is shared right now. */
+
+type MediaLink = {
   id: string;
   folder: string | null;
   token: string;
   expiresAt: string;
   viewCount: number;
   lastViewedAt: string | null;
+  createdAt: string;
+  creator: { name: string; isPhotographer: boolean };
+  event: { id: string; eventName: string; companyName: string } | null;
+};
+
+type ArtifactLink = {
+  id: string;
+  token: string;
+  eventId: string;
+  category: string;
+  categoryLabel: string;
+  kind: string | null;
+  kindLabel: string | null;
+  fileCount: number;
+  expiresAt: string;
+  viewCount: number;
+  lastViewedAt: string | null;
+  createdAt: string;
+  creator: { name: string };
+  event: { id: string; eventName: string; companyName: string } | null;
+};
+
+/** One row, whichever kind of link produced it. */
+type TrackerLink = {
+  /* Ids are unique per table, not across them, so the React key and the
+     copied/selected row have to carry the kind as well. */
+  key: string;
+  kind: "media" | "files";
+  id: string;
+  /** What the link gives away, in words — the Shares column. */
+  shares: string;
+  /** Path on this origin, so Copy does not have to know the kind again. */
+  path: string;
+  expiresAt: string;
+  viewCount: number;
   createdAt: string;
   creator: { name: string; isPhotographer: boolean };
   event: { id: string; eventName: string; companyName: string } | null;
@@ -59,8 +103,40 @@ const readError = async (res: Response, fallback: string) => {
   }
 };
 
+const fromMedia = (l: MediaLink): TrackerLink => ({
+  key: `media:${l.id}`,
+  kind: "media",
+  id: l.id,
+  /* The folder when the link is scoped to one, because "Photos & videos" alone
+     would read as the whole delivery. */
+  shares: l.folder ? `Photos & videos · ${l.folder}` : "Photos & videos",
+  path: `/share/${l.token}`,
+  expiresAt: l.expiresAt,
+  viewCount: l.viewCount,
+  createdAt: l.createdAt,
+  creator: l.creator,
+  event: l.event
+});
+
+const fromArtifact = (l: ArtifactLink): TrackerLink => ({
+  key: `files:${l.id}`,
+  kind: "files",
+  id: l.id,
+  /* Category, and the type folder when the link is scoped to one — the same
+     wording the client sees at the top of their own page. */
+  shares: `Files · ${l.kindLabel ? `${l.categoryLabel} / ${l.kindLabel}` : l.categoryLabel} (${plural(l.fileCount, "file")})`,
+  path: `/files/${l.token}`,
+  expiresAt: l.expiresAt,
+  viewCount: l.viewCount,
+  createdAt: l.createdAt,
+  /* Artifact links are employees-only to mint, so there is no photographer
+     case to render — stated here rather than left for the badge to decide. */
+  creator: { name: l.creator.name, isPhotographer: false },
+  event: l.event
+});
+
 export default function ClientLinksPage() {
-  const [links, setLinks] = useState<ClientLink[]>([]);
+  const [links, setLinks] = useState<TrackerLink[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [query, setQuery] = useState("");
@@ -68,24 +144,32 @@ export default function ClientLinksPage() {
   const [unopenedOnly, setUnopenedOnly] = useState(false);
   const [expiringOnly, setExpiringOnly] = useState(false);
 
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ClientLink | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TrackerLink | null>(null);
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      try {
-        const res = await fetch("/api/share?all=1");
-        if (res.ok) {
-          const data = await res.json();
-          if (!cancelled) setLinks(data.links ?? []);
-        }
-      } catch {
-        /* an empty table with no error beats a crash; the page is read-mostly */
-      }
-      if (!cancelled) setLoading(false);
+      /* Both trackers in parallel, and neither can fail the page: one feature
+         being mid-deploy must not blank the other's links. */
+      const [media, artifacts] = await Promise.all([
+        fetch("/api/share?all=1")
+          .then(async (res) => (res.ok ? ((await res.json()).links as MediaLink[]) ?? [] : []))
+          .catch(() => [] as MediaLink[]),
+        fetch("/api/artifact-shares?all=1")
+          .then(async (res) => (res.ok ? ((await res.json()).shares as ArtifactLink[]) ?? [] : []))
+          .catch(() => [] as ArtifactLink[])
+      ]);
+
+      if (cancelled) return;
+      setLinks(
+        [...media.map(fromMedia), ...artifacts.map(fromArtifact)].sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )
+      );
+      setLoading(false);
     })();
     return () => {
       cancelled = true;
@@ -96,7 +180,8 @@ export default function ClientLinksPage() {
     const events = new Set(links.map((l) => l.event?.id).filter(Boolean));
     const neverOpened = links.filter((l) => l.viewCount === 0).length;
     const soon = links.filter((l) => isExpiringSoon(l.expiresAt)).length;
-    return { events: events.size, neverOpened, soon };
+    const fileLinks = links.filter((l) => l.kind === "files").length;
+    return { events: events.size, neverOpened, soon, fileLinks, mediaLinks: links.length - fileLinks };
   }, [links]);
 
   const visible = useMemo(() => {
@@ -110,11 +195,11 @@ export default function ClientLinksPage() {
     });
   }, [links, query, tppOnly, unopenedOnly, expiringOnly]);
 
-  const copy = async (link: ClientLink) => {
+  const copy = async (link: TrackerLink) => {
     try {
-      await navigator.clipboard.writeText(`${window.location.origin}/share/${link.token}`);
-      setCopiedId(link.id);
-      window.setTimeout(() => setCopiedId(null), 2000);
+      await navigator.clipboard.writeText(`${window.location.origin}${link.path}`);
+      setCopiedKey(link.key);
+      window.setTimeout(() => setCopiedKey(null), 2000);
     } catch {
       // Clipboard is blocked on insecure origins and in some embedded browsers; nothing
       // to recover from — the row is still there to try again from another browser.
@@ -126,14 +211,16 @@ export default function ClientLinksPage() {
     setActionError("");
     setBusy(true);
     try {
-      const res = await fetch(`/api/share?id=${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE" });
+      /* Each kind has its own table and its own route; both soft-revoke. */
+      const endpoint = deleteTarget.kind === "files" ? "/api/artifact-shares" : "/api/share";
+      const res = await fetch(`${endpoint}?id=${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE" });
       if (!res.ok) {
         setActionError(await readError(res, "Could not delete this link."));
         return;
       }
       /* The server soft-revokes, so the row would not come back on a reload either —
          dropping it locally saves a round trip and keeps the summary honest. */
-      setLinks((prev) => prev.filter((l) => l.id !== deleteTarget.id));
+      setLinks((prev) => prev.filter((l) => l.key !== deleteTarget.key));
       setDeleteTarget(null);
     } catch {
       /* fetch only rejects on a transport failure; the link is almost certainly still
@@ -151,8 +238,8 @@ export default function ClientLinksPage() {
         <div>
           <h1>Client links</h1>
           <p>
-            Every client link that is currently open, across all events. Anyone holding one of these can view and
-            download that media without signing in.
+            Every client link that is currently open, across all events — galleries of photos and videos, and links to
+            an event&apos;s files. Anyone holding one of these can view and download what it covers without signing in.
           </p>
         </div>
       </section>
@@ -165,6 +252,7 @@ export default function ClientLinksPage() {
               {links.length === 0
                 ? "Nothing is shared with a client right now."
                 : `${plural(links.length, "open link")} across ${plural(summary.events, "event")} · ` +
+                  `${summary.mediaLinks} photos & videos, ${summary.fileLinks} files · ` +
                   `${summary.neverOpened} never opened · ${summary.soon} expiring within ${EXPIRING_SOON_DAYS} days`}
             </p>
           </div>
@@ -195,7 +283,7 @@ export default function ClientLinksPage() {
             <p className="muted">Loading…</p>
           ) : links.length === 0 ? (
             <div className="empty-state">
-              <p>No client links are open. Create one from the media section of an event.</p>
+              <p>No client links are open. Create one from the media or files section of an event.</p>
             </div>
           ) : visible.length === 0 ? (
             <div className="empty-state">
@@ -207,7 +295,7 @@ export default function ClientLinksPage() {
                 <thead>
                   <tr>
                     <th>Event</th>
-                    <th>Shared</th>
+                    <th>Shares</th>
                     <th>Created by</th>
                     <th>Created</th>
                     <th>Expires</th>
@@ -220,7 +308,7 @@ export default function ClientLinksPage() {
                     const left = daysLeft(l.expiresAt);
                     const soon = isExpiringSoon(l.expiresAt);
                     return (
-                      <tr key={l.id}>
+                      <tr key={l.key}>
                         <td className="cl-event-cell">
                           {l.event ? (
                             <>
@@ -233,7 +321,7 @@ export default function ClientLinksPage() {
                             <span className="muted">Event removed</span>
                           )}
                         </td>
-                        <td>{l.folder || "Whole event"}</td>
+                        <td className="cl-shares-cell">{l.shares}</td>
                         <td className="cl-creator-cell">
                           <strong>{l.creator.name}</strong>
                           {l.creator.isPhotographer ? <span className="cl-badge">Photographer</span> : null}
@@ -248,7 +336,7 @@ export default function ClientLinksPage() {
                         <td>
                           <div className="cl-actions">
                             <button className="btn-outline hover-text" type="button" onClick={() => copy(l)}>
-                              {copiedId === l.id ? "Copied" : "Copy link"}
+                              {copiedKey === l.key ? "Copied" : "Copy link"}
                             </button>
                             <button
                               className="btn-outline hover-text"
@@ -289,7 +377,7 @@ export default function ClientLinksPage() {
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h3>Delete this client link?</h3>
             <p>
-              {deleteTarget.folder || "Whole event"}
+              {deleteTarget.shares}
               {deleteTarget.event ? (
                 <>
                   {" "}

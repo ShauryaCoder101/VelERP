@@ -3,7 +3,11 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { prisma } from "../../../../../../../lib/db";
 import { getRequestUser } from "../../../../../../../lib/rbac-server";
 import { resolveForUrl } from "../../../../../../../lib/storage";
-import { isInlineViewableType, normalizeFileType } from "../../../../../../../lib/event-artifacts";
+import {
+  artifactContentDisposition as disposition,
+  isInlineViewableType,
+  normalizeFileType
+} from "../../../../../../../lib/event-artifacts";
 
 /* Buckets are private, so nothing is readable from a stored URL: every read is
    a short-lived signed GET minted here, and the profile is chosen from the
@@ -15,21 +19,9 @@ import { isInlineViewableType, normalizeFileType } from "../../../../../../../li
    request start, so a slow download that began in time still finishes. */
 const EXPIRES = 10 * 60;
 
-/* Both forms, because neither alone is enough: `filename` is the ASCII fallback
-   old clients read, `filename*` is what every current browser prefers and is
-   the only one that survives a Hindi or accented file name.
-
-   The fallback is ASCII by construction, not merely de-quoted: RFC 6266 reserves
-   `filename=` for ASCII, and the whole header value is signed into the URL and
-   echoed back by storage as a response header that must survive a latin-1 round
-   trip — so a Devanagari deck name belongs in `filename*` only, with the
-   fallback carrying underscores. Quotes, backslashes and control characters
-   cannot appear either, so the parameter cannot be broken out of. */
-const disposition = (mode: "attachment" | "inline", fileName: string) => {
-  const trimmed = fileName.trim() || "file";
-  const ascii = trimmed.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_").trim() || "file";
-  return `${mode}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(trimmed)}`;
-};
+/* The Content-Disposition builder moved to lib/event-artifacts.ts when the
+   public client-link signer needed the identical header — see
+   artifactContentDisposition there for why both filename forms are present. */
 
 /**
  * A signed URL for one artifact.
