@@ -171,7 +171,7 @@ class RegisterFailed extends Error {
 
 /* A thumbnail costs one signed-URL round trip per file, so it is only worth it
    where the picture IS the content. Decks and spreadsheets get their type chip. */
-const THUMBNAIL_CATEGORIES: readonly ArtifactCategoryKey[] = ["CREATIVES", "LAYOUTS"];
+const THUMBNAIL_CATEGORIES: readonly ArtifactCategoryKey[] = ["CREATIVES", "LAYOUTS", "OTHER"];
 
 /** The expiry windows a client link may be created with. Same ladder as the
  *  media links, so there is one habit rather than two. */

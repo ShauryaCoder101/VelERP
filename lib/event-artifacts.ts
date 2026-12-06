@@ -17,7 +17,17 @@ import { sanitizeSegment, splitFolderSegments } from "./uploadKey";
  */
 
 /** Fixed set, fixed order: the UI renders one tab per entry, in this order. */
-export const ARTIFACT_CATEGORIES = ["PPT", "EVENT_FLOW", "CREATIVES", "LAYOUTS", "CUSTOMER_DATA"] as const;
+export const ARTIFACT_CATEGORIES = [
+  "PPT",
+  "EVENT_FLOW",
+  "CREATIVES",
+  "LAYOUTS",
+  "CUSTOMER_DATA",
+  // Zipped deliveries arrive often enough to deserve their own tab; Other is the
+  // home for anything that fits none of the above.
+  "ZIP",
+  "OTHER"
+] as const;
 
 export type ArtifactCategoryKey = (typeof ARTIFACT_CATEGORIES)[number];
 
@@ -26,7 +36,9 @@ export const ARTIFACT_CATEGORY_LABELS: Record<ArtifactCategoryKey, string> = {
   EVENT_FLOW: "Event Flow",
   CREATIVES: "Creatives",
   LAYOUTS: "Layouts",
-  CUSTOMER_DATA: "Customer Data"
+  CUSTOMER_DATA: "Customer Data",
+  ZIP: "ZIP",
+  OTHER: "Other"
 };
 
 /** The list the API hands the UI, so the labels live in exactly one place. */

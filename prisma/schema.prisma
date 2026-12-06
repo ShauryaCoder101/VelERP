@@ -344,6 +344,8 @@ enum ArtifactCategory {
   CREATIVES
   LAYOUTS
   CUSTOMER_DATA
+  ZIP
+  OTHER
 }
 
 /// The type folder a file is sorted into inside its category. Derived from the
