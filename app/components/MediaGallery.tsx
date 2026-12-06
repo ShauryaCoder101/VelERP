@@ -87,6 +87,9 @@ export default function MediaGallery({
   const [openFolder, setOpenFolder] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dl, setDl] = useState<{ done: number; total: number } | null>(null);
+  /* Tiles whose thumbnail object is not in storage. The URL is signed whether or
+     not the object exists, so the 404 is the only way to find out. */
+  const [noThumb, setNoThumb] = useState<Record<string, boolean>>({});
   const dlAbort = useRef<AbortController | null>(null);
 
   const [zipReady, setZipReady] = useState(false);
@@ -276,12 +279,23 @@ export default function MediaGallery({
       <figure key={item.id} className={`share-tile${checked ? " share-tile-selected" : ""}`}>
         <div className="share-tile-frame">
           <button type="button" className="share-tile-btn" onClick={() => setActive(item)}>
-            {item.thumb ? (
+            {item.thumb && !noThumb[item.id] ? (
               <img
                 src={item.thumb}
                 alt={item.name}
                 loading="lazy"
                 onError={(e) => {
+                  /* The thumbnail object is missing. A photo can stand in with
+                     its original, which is what files uploaded before thumbnails
+                     existed rely on. A VIDEO cannot: one imported from Google
+                     Drive has no poster frame at all (nothing in that path can
+                     decode a video), so this would stream the whole multi-
+                     gigabyte original into a 200px tile — on every page view, for
+                     every video on the page. It falls through to the badge. */
+                  if (isVideo(item.fileType)) {
+                    setNoThumb((prev) => ({ ...prev, [item.id]: true }));
+                    return;
+                  }
                   const img = e.currentTarget;
                   if (item.original && img.src !== item.original) img.src = item.original;
                 }}

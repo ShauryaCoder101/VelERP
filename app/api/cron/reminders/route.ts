@@ -2,6 +2,7 @@ import { prisma } from "../../../../lib/db";
 import { sendReminderEmail, reminderRow, sendUploadAlertEmail } from "../../../../lib/email";
 import { sweepAbandonedMultipart } from "../../../../lib/multipart-janitor";
 import { sweepCharges, type SweepResult } from "../../../../lib/upload-charges";
+import { enqueueItems, requeueNeverQueued, REQUEUE_LIMIT } from "../../../../lib/drive-imports";
 import { computeUploadHealth, unhealthyAccounts, healthHint } from "../../../../lib/upload-health";
 
 /* Runs on a Vercel cron. The route is publicly addressable, so it refuses
@@ -495,6 +496,96 @@ export async function GET(request: Request) {
     charges = null;
   }
 
+  /* 8 — housekeeping again: Google Drive import items nothing is working on.
+   *
+   * Two different ways a file gets stranded, and until both are swept the
+   * warnings the create and retry routes answer with ("it will be retried
+   * automatically") are not true.
+   *
+   *   COPYING, not moving   a queue consumer that died mid-part — an isolate
+   *                         evicted, a Worker deploy, the dead-letter queue
+   *                         swallowing the last retry. The import sits at
+   *                         RUNNING for ever with a bar that never moves, which
+   *                         is indistinguishable from a slow copy.
+   *   PENDING, never queued the enqueue never reached the Worker, so no message
+   *                         for it was ever created and no callback will ever
+   *                         arrive. `updatedAt` never moves either, so the
+   *                         COPYING sweep alone never saw these at all.
+   *
+   * 45 minutes is the COPYING cutoff because a healthy copy reports progress
+   * after every 64 MiB part and re-enqueues itself at ~11 minutes of wall time,
+   * so `updatedAt` on a live item moves far more often than that. Only the row
+   * is reset: the upload id and the parts already in R2 stay, so a 40 GB video
+   * resumes rather than restarting.
+   *
+   * Its own try/catch and a small budget, for the same reason sections 6 and 7
+   * have one: the Worker being unreachable must not stop any of the above from
+   * having run. */
+  let driveImports: {
+    requeued: number;
+    enqueueError: string | null;
+    neverQueued?: number;
+  } | null = null;
+  try {
+    const stuckBefore = new Date(now.getTime() - 45 * 60_000);
+    const stuck = await prisma.driveImportItem.findMany({
+      where: {
+        status: "COPYING",
+        updatedAt: { lt: stuckBefore },
+        // Not an import an employee has already stopped or that has finished.
+        import: { status: { in: ["QUEUED", "RUNNING"] } }
+      },
+      select: { id: true },
+      orderBy: { updatedAt: "asc" },
+      take: 200
+    });
+
+    let enqueueError: string | null = null;
+    if (stuck.length) {
+      const ids = stuck.map((item) => item.id);
+      /* Narrowed to COPYING again: an item the Worker finished between the read
+         and here is DONE, and resetting it would have the queue copy one file
+         twice. */
+      await prisma.driveImportItem.updateMany({
+        where: { id: { in: ids }, status: "COPYING" },
+        data: { status: "PENDING", error: "The copy stalled and was restarted" }
+      });
+      enqueueError = await enqueueItems(ids);
+      if (enqueueError) {
+        /* Nothing was queued, and PENDING-with-attempts-spent is a state no
+           sweep looks at — the reset would have stranded them permanently. Put
+           them back as they were so the next pass tries again. */
+        await prisma.driveImportItem.updateMany({
+          where: { id: { in: ids }, status: "PENDING" },
+          data: { status: "COPYING", error: enqueueError }
+        });
+      }
+    }
+
+    /* The second kind. Bounded, self-clearing and narrow — see
+       requeueNeverQueued: it only touches items whose import still carries the
+       enqueue failure that stranded them, so a long queue of legitimately
+       waiting files is never queued twice. The same cutoff, so an enqueue that
+       is merely in flight from a request made seconds ago is left alone. */
+    const neverQueued = await requeueNeverQueued({
+      updatedBefore: stuckBefore,
+      limit: REQUEUE_LIMIT
+    });
+
+    driveImports = {
+      requeued: stuck.length && !enqueueError ? stuck.length : 0,
+      neverQueued: neverQueued.requeued,
+      enqueueError: enqueueError ?? neverQueued.enqueueError
+    };
+  } catch (error: any) {
+    console.error(
+      `[cron/reminders] drive import sweep failed: ${(error as Error)?.name ?? "Error"}: ${
+        error?.message ?? error
+      }`
+    );
+    driveImports = null;
+  }
+
   return Response.json({
     ranAt: now.toISOString(),
     emails: sent.length,
@@ -509,6 +600,8 @@ export async function GET(request: Request) {
     uploadCharges: charges,
     // Same convention: null means the health check itself threw, which is a
     // different thing from "nothing is failing".
-    uploadHealth: uploadAlert
+    uploadHealth: uploadAlert,
+    // Same convention again: null means the sweep threw.
+    driveImports
   });
 }

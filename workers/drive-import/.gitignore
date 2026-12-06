@@ -1,0 +1,6 @@
+# The Worker is built and deployed from this folder with its own toolchain; the
+# root Next app never imports it. Only the lock file is worth committing.
+node_modules/
+.wrangler/
+# Local secrets for `wrangler dev` — never committed.
+.dev.vars

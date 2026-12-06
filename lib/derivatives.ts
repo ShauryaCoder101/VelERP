@@ -12,8 +12,22 @@
 export const THUMB_EDGE = 400;
 export const PREVIEW_EDGE = 1600;
 
-const THUMB_QUALITY = 0.7;
-const PREVIEW_QUALITY = 0.82;
+/* On the 1-100 scale, because the SERVER now renders these too.
+ *
+ * A Google Drive import has no browser in the loop (lib/drive-imports.ts copies
+ * Drive -> R2 through a Worker and makes the derivatives with sharp), and sharp
+ * takes quality as 1-100 while canvas.toBlob takes 0-1. Declared once on
+ * sharp's scale and divided below rather than written out twice: an imported
+ * photo and an uploaded one have to be indistinguishable in the gallery, and
+ * two literals drifting apart is how that would stop being true.
+ *
+ * 70/100 and 82/100 are the exact doubles 0.7 and 0.82 were, so nothing about
+ * the browser's output changes. */
+export const THUMB_JPEG_QUALITY = 70;
+export const PREVIEW_JPEG_QUALITY = 82;
+
+const THUMB_QUALITY = THUMB_JPEG_QUALITY / 100;
+const PREVIEW_QUALITY = PREVIEW_JPEG_QUALITY / 100;
 
 const canvasToBlob = (canvas: HTMLCanvasElement, quality: number) =>
   new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), "image/jpeg", quality));

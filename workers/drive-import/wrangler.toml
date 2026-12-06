@@ -1,0 +1,55 @@
+name = "velocity-drive-import"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+# Structured logs, so `wrangler tail` and the dashboard show the per-item lines
+# this Worker prints. It logs item ids, part numbers and error messages only —
+# never a token, a signature or a secret.
+[observability]
+enabled = true
+
+# Queue consumers get 15 minutes of WALL time but the ordinary 30 s of CPU
+# unless this is raised. Copying is almost all I/O, but a 640-part file does
+# enough HMAC signing and JSON work across one invocation to be worth the
+# headroom. 300 000 ms is the Workers Paid ceiling.
+[limits]
+cpu_ms = 300000
+
+# The bucket the ERP's "media" storage profile writes to (lib/storage.ts). The
+# Worker may only ever write a key the ERP handed it at claim — see src/copy.ts.
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "velocity-event-media"
+
+# Producer: /enqueue fans the ERP's item ids out into messages, and a long copy
+# re-enqueues itself here when it runs out of wall time.
+[[queues.producers]]
+binding = "IMPORT_QUEUE"
+queue = "drive-import"
+
+# One file per message. Batching would be pointless — a message's work is a
+# multi-minute byte copy, not a row to insert — and a batch failure would retry
+# files that had already landed.
+#
+# max_concurrency 5: five 64 MiB streams at once is enough to saturate the copy
+# without running Drive into its per-user rate limit, which is the failure that
+# turns a 50 GB import into an hour of 403s.
+#
+# max_retries 6 then the dead-letter queue. The Worker reports the last attempt
+# to the ERP as `final`, so the file appears under "Retry failed" in the panel
+# rather than disappearing into the DLQ unexplained. A planned pause on a large
+# file does NOT spend a retry: it sends a fresh message instead.
+[[queues.consumers]]
+queue = "drive-import"
+max_batch_size = 1
+max_batch_timeout = 5
+max_concurrency = 5
+max_retries = 6
+dead_letter_queue = "drive-import-dlq"
+
+[vars]
+ERP_BASE_URL = "https://velerp2.vercel.app"
+
+# Secrets — set with `wrangler secret put`, never written here. See README.md.
+#   GOOGLE_SERVICE_ACCOUNT_B64  base64 of the importer service-account JSON key
+#   IMPORT_SHARED_SECRET        the same value as the ERP's IMPORT_SHARED_SECRET

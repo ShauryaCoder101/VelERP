@@ -90,6 +90,7 @@ model User {
   artifactShares        ArtifactShare[] @relation("ArtifactShareCreatedBy")
   revokedArtifactShares ArtifactShare[] @relation("ArtifactShareRevokedBy")
   mediaDeletions        MediaDeletion[] @relation("MediaDeletionDeletedBy")
+  driveImports          DriveImport[]   @relation("DriveImportCreatedBy")
 }
 
 model Session {
@@ -130,6 +131,7 @@ model Event {
   mediaFolders       MediaFolder[]
   artifacts          EventArtifact[]
   artifactShares     ArtifactShare[]
+  driveImports       DriveImport[]
 }
 
 model Vendor {
@@ -1380,4 +1382,156 @@ model ResearchJobIdea {
 
   @@id([jobId, ideaId])
   @@index([ideaId])
+}
+
+// ---------------------------------------------------------------------------
+// Google Drive imports
+// ---------------------------------------------------------------------------
+
+/// Where a Drive import lands. The two destinations are the two places an
+/// event already stores files, and they are structurally different — media is
+/// an "Upload" row under uploads/<eventId>/, an artifact is an "EventArtifact"
+/// row under artifacts/<eventId>/<CATEGORY>/ — so the target decides which
+/// table the finished copy is registered in and which key builder names it.
+enum DriveImportTarget {
+  MEDIA
+  ARTIFACTS
+}
+
+/// QUEUED  items handed to the queue, nothing claimed yet
+/// RUNNING at least one item has been claimed
+/// DONE    nothing is PENDING or COPYING any more
+/// FAILED  finished, and every item failed — a partial failure stays DONE with
+///         a non-zero failure list, because the files that did land are real
+/// CANCELLED an employee stopped it; the Worker aborts on its next callback
+enum DriveImportStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+  CANCELLED
+}
+
+/// One file's progress. SKIPPED is set at creation for a file the event already
+/// holds (same folder/category, name and size) — recorded rather than dropped
+/// so the preview's "M already imported" and the progress panel's numbers are
+/// the same numbers.
+enum DriveImportItemStatus {
+  PENDING
+  COPYING
+  DONE
+  FAILED
+  SKIPPED
+  CANCELLED
+}
+
+/**
+ * One "paste a Drive link" request: a folder (or a single file) in Google Drive
+ * and where its contents are going.
+ *
+ * The copy itself happens in a Cloudflare Worker — Drive to R2 directly, with
+ * nothing passing through the browser — so this table is the handover. The ERP
+ * decides WHAT to copy and WHERE each file lands; the Worker only moves bytes
+ * and reports back. That split is why the destination key is a column on the
+ * item rather than something the Worker computes: the Worker must never be able
+ * to name a key the ERP did not authorise.
+ */
+model DriveImport {
+  id      String            @id @default(uuid())
+  eventId String
+  target  DriveImportTarget
+
+  /// Set for target ARTIFACTS, null for MEDIA: which category tab the files are
+  /// filed under. The type folder inside it is derived per file, as for any
+  /// other artifact (lib/artifact-kinds.ts).
+  artifactCategory ArtifactCategory?
+  /// Set for target MEDIA, null for ARTIFACTS: the folder under the event the
+  /// Drive tree is grafted onto, event-relative and already sanitised.
+  /// "" means the event root.
+  mediaFolder      String?
+
+  /// The Drive file or folder id, and the URL it was parsed out of — kept so a
+  /// failed import can be re-pasted without the employee hunting for the link.
+  driveId   String
+  driveUrl  String
+  /// The folder's name in Drive at listing time, which is also what the MEDIA
+  /// folder defaults to in the dialog.
+  driveName String
+
+  createdById String
+  status      DriveImportStatus @default(QUEUED)
+
+  /// The whole listing, not just what is being copied: a 50 GB folder re-pasted
+  /// after a partial run shows "120 files, 108 already imported" and those two
+  /// figures have to still add up on the progress panel afterwards.
+  fileCount  Int
+  totalBytes BigInt
+
+  createdAt  DateTime  @default(now())
+  finishedAt DateTime?
+  /// Why the import as a whole stopped, when that is not a per-file thing
+  /// (the folder stopped being shared, the queue refused the batch).
+  error      String?
+
+  event     Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Restrict, as on Upload.uploadedBy: the files land under this account's
+  /// name, so it must not be deletable out from under them.
+  createdBy User              @relation("DriveImportCreatedBy", fields: [createdById], references: [id])
+  items     DriveImportItem[]
+
+  /// The only read on the hot path: one event's imports, newest first.
+  @@index([eventId, createdAt])
+}
+
+/**
+ * One file inside an import.
+ *
+ * Also the resume record for a multipart copy. A 40 GB video does not fit in
+ * one Worker invocation, so the Worker reports its upload id and completed
+ * parts after every part and the next invocation picks up from them instead of
+ * starting the file again — which is the difference between an import that
+ * finishes and one that restarts for ever.
+ */
+model DriveImportItem {
+  id       String @id @default(uuid())
+  importId String
+
+  driveFileId String
+  name        String
+  /// The folder inside the Drive folder this file sat in, "" for the top level.
+  /// Becomes the MEDIA sub-folder and the ARTIFACTS sourcePath.
+  relPath     String
+  mimeType    String
+  /// Google Docs / Sheets / Slides / Drawings have no bytes to download: they
+  /// are EXPORTED, to docx / xlsx / pptx / png. Null for an ordinary file.
+  exportMimeType String?
+  /// Drive's reported size. Null for an export, which Drive cannot size in
+  /// advance — which is also why an export can never be deduplicated by size.
+  size        BigInt?
+
+  status DriveImportItemStatus @default(PENDING)
+
+  /// The destination R2 key, minted by the ERP at claim and NEVER regenerated:
+  /// the key carries a millisecond-and-nonce stamp, so a second mint would send
+  /// a resumed multipart upload's remaining parts to a different object and
+  /// orphan the parts already written.
+  key       String?
+  /// R2 multipart state, persisted by the Worker's progress callback.
+  uploadId  String?
+  partSize  BigInt?
+  /// [{ partNumber, etag }], in part order.
+  parts     Json?
+  bytesDone BigInt                @default(0)
+  attempts  Int                   @default(0)
+  error     String?
+  /// Upload.id or EventArtifact.id once the copy is registered.
+  resultId  String?
+  updatedAt DateTime              @updatedAt
+
+  import DriveImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  /// The counters every progress read computes, and the enqueue list.
+  @@index([importId, status])
+  /// The cron's question: items stuck in COPYING since before a cutoff.
+  @@index([status, updatedAt])
 }

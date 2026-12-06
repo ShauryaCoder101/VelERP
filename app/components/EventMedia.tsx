@@ -17,6 +17,8 @@ import {
 import { normalizeRole } from "../../lib/rbac";
 import { isManagingDirector } from "../../lib/event-artifacts";
 import TypedConfirmDialog from "./TypedConfirmDialog";
+import DriveImportDialog from "./DriveImportDialog";
+import DriveImportProgress from "./DriveImportProgress";
 import "./event-media.css";
 
 export type UploadRecord = {
@@ -146,6 +148,9 @@ const readDataTransfer = async (dt: DataTransfer) => {
 
 export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
   const [uploadOpen, setUploadOpen] = useState(false);
+  /* Bumped when a Drive import is started, so the progress panel picks the new
+     row up immediately instead of on its next five-second poll. */
+  const [driveImportKey, setDriveImportKey] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
@@ -173,6 +178,10 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
   const [signed, setSigned] = useState<Record<string, string>>({});
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [lightbox, setLightbox] = useState<UploadRecord | null>(null);
+  /* Tiles whose thumbnail object is not in storage. A signed URL is minted
+     whether or not the object exists, so the only way to find out is the 404 —
+     and what happens next depends on the file type (see the tile below). */
+  const [noThumb, setNoThumb] = useState<Record<string, boolean>>({});
   const [restoreState, setRestoreState] = useState<Record<string, string>>({});
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
 
@@ -855,6 +864,15 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
           <button className="btn-primary" type="button" onClick={() => setUploadOpen(true)}>
             Upload event media
           </button>
+          {/* The folders already in this event are offered as the destination,
+              so a second drop from Drive lands beside the first rather than in a
+              near-duplicate folder. */}
+          <DriveImportDialog
+            eventId={eventId}
+            target="MEDIA"
+            folders={groups.map((g) => g.folder).filter(Boolean)}
+            onStarted={() => setDriveImportKey((n) => n + 1)}
+          />
           <button className="btn-outline" type="button" onClick={openViewer} disabled={visible.length === 0}>
             View event media
           </button>
@@ -893,6 +911,16 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
           </div>
         </div>
       )}
+
+      {/* Imports in flight. Renders nothing when this event has never had one.
+          onFinished is the parent's reload, so files that have just landed in R2
+          appear in the strip and the viewer without a page refresh. */}
+      <DriveImportProgress
+        eventId={eventId}
+        target="MEDIA"
+        reloadToken={driveImportKey}
+        onFinished={onUploaded}
+      />
 
       {/* ---------------- Upload dialog ---------------- */}
       {uploadOpen && (
@@ -1136,6 +1164,8 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
                       {g.records.map((r) => {
                         const thumbUrl = derivativeUrlFor(r.fileUrl, "thumb");
                         const src = (thumbUrl && signed[thumbUrl]) || signed[r.fileUrl];
+                        const showThumb =
+                          (isImage(r.fileType) || isVideo(r.fileType)) && !!src && !noThumb[r.id];
                         const name = displayNameFromFileUrl(r.fileUrl);
                         const picked = selectedIds.includes(r.id);
                         return (
@@ -1154,13 +1184,26 @@ export default function EventMedia({ eventId, uploads, onUploaded }: Props) {
                               title={name}
                               onClick={() => setLightbox(r)}
                             >
-                              {(isImage(r.fileType) || isVideo(r.fileType)) && src && (
+                              {showThumb && (
                                 <img
                                   src={src}
                                   alt={name}
                                   loading="lazy"
                                   onError={(e) => {
-                                    // Pre-thumbnail uploads have no derivative to serve.
+                                    /* No thumbnail object. For a photo the
+                                       original is a reasonable stand-in — that
+                                       is what pre-thumbnail uploads rely on.
+                                       For a VIDEO it is not: a Drive import has
+                                       no browser to render a poster frame (the
+                                       server has no decoder either), so every
+                                       imported video is thumb-less, and pointing
+                                       a tile at the original streams the whole
+                                       12 GB file to show a frame of it. The tile
+                                       drops to its play badge instead. */
+                                    if (isVideo(r.fileType)) {
+                                      setNoThumb((prev) => ({ ...prev, [r.id]: true }));
+                                      return;
+                                    }
                                     const img = e.currentTarget;
                                     const full = signed[r.fileUrl];
                                     if (full && img.src !== full) img.src = full;

@@ -21,6 +21,8 @@ import {
 } from "../../lib/artifact-kinds";
 import { readDataTransfer, readFileInput, markAsDirectoryInput, type DroppedFile } from "../../lib/file-drop";
 import TypedConfirmDialog from "./TypedConfirmDialog";
+import DriveImportDialog from "./DriveImportDialog";
+import DriveImportProgress from "./DriveImportProgress";
 import "./event-artifacts.css";
 
 /* The working documents of an event — decks, flows, creatives, layouts, customer
@@ -311,6 +313,9 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
   const [opening, setOpening] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Artifact | null>(null);
   const [deleteError, setDeleteError] = useState("");
+  /* Bumped when a Drive import is started, so the progress panel picks the new
+     row up immediately instead of on its next five-second poll. */
+  const [driveImportKey, setDriveImportKey] = useState(0);
   const [deleting, setDeleting] = useState(false);
 
   /* ---- client links ---- */
@@ -882,18 +887,44 @@ export default function EventArtifacts({ eventId }: { eventId: string }) {
               whatever the category holds when the client opens it, so minting
               one before tonight's drop is a real way to work — and the dialog is
               also where this event's other open links are listed. */}
-          {shareable ? (
-            <button
-              className="btn-outline ea-scope-action"
-              type="button"
-              onClick={() => openShare({ category: active, kind: null })}
-            >
-              Client link
-            </button>
-          ) : (
-            <span className="muted ea-scope-note">Customer Data can&rsquo;t be shared with clients</span>
-          )}
+          {/* Two actions now, so they share one right-aligned group rather than
+              each claiming `margin-left: auto` and drifting apart. Importing is
+              internal, so it is offered on Customer Data too — the category that
+              cannot be shared is still a category files arrive in. */}
+          <div className="ea-scope-action di-scope-actions">
+            <DriveImportDialog
+              eventId={eventId}
+              target="ARTIFACTS"
+              artifactCategory={active}
+              categoryLabel={activeLabel}
+              onStarted={() => setDriveImportKey((n) => n + 1)}
+            />
+            {shareable ? (
+              <button
+                className="btn-outline"
+                type="button"
+                onClick={() => openShare({ category: active, kind: null })}
+              >
+                Client link
+              </button>
+            ) : (
+              <span className="muted ea-scope-note">Customer Data can&rsquo;t be shared with clients</span>
+            )}
+          </div>
         </div>
+
+        {/* Per category, and keyed on it: switching tabs shows that category's
+            imports, not the last one's. onFinished reloads the list so files
+            that have just landed appear in their type folder. */}
+        <DriveImportProgress
+          key={active}
+          eventId={eventId}
+          target="ARTIFACTS"
+          artifactCategory={active}
+          reloadToken={driveImportKey}
+          onFinished={load}
+          className="di-panel-flush"
+        />
 
         <div
           className={`dropzone ea-dropzone${dragging ? " dropzone-active" : ""}`}

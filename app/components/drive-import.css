@@ -1,0 +1,345 @@
+/* Styles owned by DriveImportDialog.tsx and DriveImportProgress.tsx.
+
+   Everything these two share with the rest of the ERP — the modal shell, the
+   buttons, .input, .auth-label, .auth-error, .muted — comes from globals.css;
+   what is here is only the preview block and the progress rows, which nothing
+   else paints.
+
+   Its own file rather than rules in globals.css for the same reason
+   event-artifacts.css is one: globals.css is loaded by every screen in the ERP,
+   and a `.di-bar` there would be a rule the whole app has to carry for two
+   panels on one page. */
+
+/* ── The dialog ────────────────────────────────────────────────
+   Wider than the default .modal-card because the sample list is three columns
+   of file names; still inside the overlay's 24px padding on a phone. */
+.di-modal {
+  max-width: 580px;
+}
+
+.di-intro,
+.di-hint {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.di-hint { margin-top: -4px; }
+
+.di-notice {
+  font-size: 12px;
+  border-left: 2px solid var(--rule-strong);
+  padding-left: 9px;
+}
+
+/* The 503. Sits under the server's own sentence inside .auth-error, so the
+   wording stays the server's and this only adds what to do about it. */
+.di-off-note {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}
+
+/* ── What the folder holds ─────────────────────────────────── */
+.di-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: var(--gray-50);
+  padding: 12px;
+}
+
+.di-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.di-preview-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+  /* A Drive folder name can be a sentence; one line, elided, keeps the figures
+     below it where the eye expects them. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Four figures, the document register: label above, number below. */
+.di-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.di-figures dt {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
+
+.di-figures dd {
+  margin: 2px 0 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.di-figure-sub {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+/* ── The sample of files ──────────────────────────────────── */
+.di-sample {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  border-top: 1px solid var(--rule);
+}
+
+.di-sample li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+}
+
+.di-sample li:last-child { border-bottom: none; }
+
+.di-sample-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--ink-body);
+}
+
+.di-sample-path { color: var(--ink-faint); }
+
+.di-sample-size,
+.di-sample-state {
+  font-size: 11px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.di-sample-more { grid-template-columns: 1fr; font-size: 11px; }
+
+/* ── Where the button sits ────────────────────────────────── */
+
+/* The artifacts category header now carries two actions. They share one
+   right-aligned group (.ea-scope-action supplies the `margin-left: auto`) rather
+   than each claiming it and drifting to opposite ends of the row. */
+.di-scope-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── The progress panel ───────────────────────────────────── */
+.di-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 18px;
+  border-top: 1px solid var(--rule);
+}
+
+/* Mounted inside a container that already pads its own sides (the artifacts
+   .panel-body), so only the rule and the vertical rhythm are wanted. */
+.di-panel-flush {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.di-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.di-panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--ink-soft);
+}
+
+.di-panel-note { font-size: 11px; }
+
+.di-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  padding: 11px 12px;
+  background: var(--paper);
+}
+
+/* Only the two states that need an answer are tinted. A finished import is
+   ordinary and reads as ordinary. */
+.di-failed { border-color: var(--red-rule); background: var(--red-wash); }
+.di-cancelled { background: var(--gray-50); }
+
+.di-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.di-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.di-status {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+
+.di-status-running,
+.di-status-queued { color: var(--ink); }
+.di-status-done { color: var(--ink-soft); }
+.di-status-failed { color: var(--red-deep); }
+
+.di-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.di-when { font-family: var(--font-mono), ui-monospace, monospace; }
+
+.di-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.di-bar-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* A hairline trough with an ink fill — the same device as the uploader's bar,
+   so two progress indicators on one page do not read as two systems. */
+.di-bar {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--gray-200);
+  overflow: hidden;
+}
+
+.di-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  transition: width 400ms ease;
+}
+
+/* The byte bar is the brand accent, so the two lines are told apart at a glance
+   without a legend. */
+.di-bar-bytes { background: var(--red); }
+
+.di-bar-label {
+  font-size: 11px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.di-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--red-deep);
+}
+
+.di-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.di-btn { padding: 5px 11px; font-size: 12px; }
+
+.di-failures {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  border-top: 1px solid var(--rule);
+}
+
+.di-failures li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+}
+
+.di-failures li:last-child { border-bottom: none; }
+
+.di-failure-name { color: var(--ink-body); word-break: break-word; }
+.di-failure-path { color: var(--ink-faint); }
+.di-failure-why { font-size: 11px; color: var(--red-deep); }
+
+/* ── Narrow screens (down to 375px) ───────────────────────── */
+@media (max-width: 560px) {
+  /* Four figures across a phone is four illegible columns. */
+  .di-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* The size and the verdict drop under the file name rather than squeezing it
+     to nothing. */
+  .di-sample li { grid-template-columns: minmax(0, 1fr) auto; }
+  .di-sample-state { grid-column: 2; }
+
+  /* The label under its own bar: "2.10 GB of 48.30 GB" and a bar cannot share
+     a 375px line. */
+  .di-bar-line { align-items: flex-start; flex-direction: column; gap: 3px; }
+  .di-bar { width: 100%; flex: none; }
+
+  .di-panel { padding: 12px 14px 16px; }
+  .di-panel-flush { padding-left: 0; padding-right: 0; }
+
+  /* The group is full width here (.ea-scope-action), so its buttons share the
+     line instead of one of them being 80px wide. */
+  .di-scope-actions > * { flex: 1 1 auto; }
+}

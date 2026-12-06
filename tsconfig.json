@@ -32,6 +32,13 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    // The Cloudflare Worker that copies Google Drive -> R2. It is a separate
+    // build with its own tsconfig, its own dependencies and the Workers
+    // runtime's globals (R2Bucket, Queue, FixedLengthStream) instead of the
+    // DOM's — type-checking it against this config would fail on every one of
+    // them, and "**/*.ts" above would otherwise also pull in its node_modules.
+    // Checked on its own with: npx tsc --noEmit -p workers/drive-import
+    "workers"
   ]
 }
