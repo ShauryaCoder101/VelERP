@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { currentUser } from "../../../lib/auth";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 type RatingEntry = {
   id?: string;
@@ -108,7 +109,10 @@ export default function ArtistOnboardingPage() {
     setNewArtist(createArtist());
   };
 
-  const handleCreateArtist = async () => {
+  const { busy: creating, run: runCreate } = useSubmitLock();
+  const { busy: rating, run: runRating } = useSubmitLock();
+
+  const handleCreateArtist = () => runCreate(async () => {
     const response = await fetch("/api/artists", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -143,7 +147,7 @@ export default function ArtistOnboardingPage() {
       ...prev
     ]);
     setIsAddOpen(false);
-  };
+  });
 
   const handleRemoveArtist = async (id: string) => {
     const response = await fetch(`/api/artists/${id}`, { method: "DELETE" });
@@ -151,7 +155,7 @@ export default function ArtistOnboardingPage() {
     setArtists((prev) => prev.filter((artist) => artist.id !== id));
   };
 
-  const handleSubmitRating = async () => {
+  const handleSubmitRating = () => runRating(async () => {
     if (!ratingTarget) return;
     const response = await fetch(`/api/artists/${ratingTarget.id}/ratings`, {
       method: "POST",
@@ -182,7 +186,7 @@ export default function ArtistOnboardingPage() {
     setRatingArtistId(null);
     setRatingRemarks("");
     setRatingValue("5");
-  };
+  });
 
   useEffect(() => {
     const loadHistory = async () => {
@@ -349,11 +353,11 @@ export default function ArtistOnboardingPage() {
               placeholder="Add remarks"
             />
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setRatingArtistId(null)}>
+              <button className="btn-outline hover-text" type="button" onClick={() => setRatingArtistId(null)} disabled={rating}>
                 Cancel
               </button>
-              <button className="btn-primary" type="button" onClick={handleSubmitRating}>
-                Save Rating
+              <button className="btn-primary" type="button" onClick={handleSubmitRating} disabled={rating}>
+                {rating ? "Saving…" : "Save Rating"}
               </button>
             </div>
           </div>
@@ -525,11 +529,11 @@ export default function ArtistOnboardingPage() {
               placeholder="Previous event name"
             />
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setIsAddOpen(false)}>
+              <button className="btn-outline hover-text" type="button" onClick={() => setIsAddOpen(false)} disabled={creating}>
                 Cancel
               </button>
-              <button className="btn-primary" type="button" onClick={handleCreateArtist}>
-                Save Artist
+              <button className="btn-primary" type="button" onClick={handleCreateArtist} disabled={creating}>
+                {creating ? "Saving…" : "Save Artist"}
               </button>
             </div>
           </div>

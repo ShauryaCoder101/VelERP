@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { getRoleLevel, normalizeRole } from "../../../lib/rbac";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 type TeamMember = {
   id: string;
@@ -72,7 +73,9 @@ export default function TeamPage() {
 
   const canAssignTo = (targetRole: string) => currentUserLevel < getRoleLevel(targetRole as any);
 
-  const handleAssign = async () => {
+  const { busy, run } = useSubmitLock();
+
+  const handleAssign = () => run(async () => {
     if (!assignTarget) return;
     const res = await fetch("/api/tasks", {
       method: "POST",
@@ -92,7 +95,7 @@ export default function TeamPage() {
     setTaskTitle("");
     setTaskNotes("");
     setTaskDue("");
-  };
+  });
 
   return (
     <>
@@ -205,11 +208,11 @@ export default function TeamPage() {
               onChange={(event) => setTaskDue(event.target.value)}
             />
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setAssignMemberId(null)}>
+              <button className="btn-outline hover-text" type="button" onClick={() => setAssignMemberId(null)} disabled={busy}>
                 Cancel
               </button>
-              <button className="btn-primary" type="button" onClick={handleAssign}>
-                Assign
+              <button className="btn-primary" type="button" onClick={handleAssign} disabled={busy}>
+                {busy ? "Assigning…" : "Assign"}
               </button>
             </div>
           </div>

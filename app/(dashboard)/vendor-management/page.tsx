@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 type RatingEntry = {
   id?: string;
@@ -62,7 +63,6 @@ export default function VendorManagementPage() {
   const [newVendor, setNewVendor] = useState<Vendor>(createVendor(""));
   const [editVendorId, setEditVendorId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Vendor | null>(null);
-  const [editSaving, setEditSaving] = useState(false);
 
   // Fetch session user
   useEffect(() => {
@@ -146,7 +146,11 @@ export default function VendorManagementPage() {
     return vendor.onboardedById === sessionUser.id;
   };
 
-  const handleSubmitRating = async () => {
+  const { busy: creating, run: runCreate } = useSubmitLock();
+  const { busy: rating, run: runRating } = useSubmitLock();
+  const { busy: editSaving, run: runEdit } = useSubmitLock();
+
+  const handleSubmitRating = () => runRating(async () => {
     if (!ratingTarget) return;
     const response = await fetch(`/api/vendors/${ratingTarget.id}/ratings`, {
       method: "POST",
@@ -177,7 +181,7 @@ export default function VendorManagementPage() {
     setRatingVendorId(null);
     setRatingRemarks("");
     setRatingValue("5");
-  };
+  });
 
   useEffect(() => {
     const loadHistory = async () => {
@@ -205,7 +209,7 @@ export default function VendorManagementPage() {
     loadHistory();
   }, [historyTarget]);
 
-  const handleCreateVendor = async () => {
+  const handleCreateVendor = () => runCreate(async () => {
     const response = await fetch("/api/vendors", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -245,16 +249,15 @@ export default function VendorManagementPage() {
       ...prev
     ]);
     setIsAddOpen(false);
-  };
+  });
 
   const openEditVendor = (vendor: Vendor) => {
     setEditVendorId(vendor.id);
     setEditForm({ ...vendor });
   };
 
-  const handleSaveEdit = async () => {
+  const handleSaveEdit = () => runEdit(async () => {
     if (!editForm || !editVendorId) return;
-    setEditSaving(true);
     const response = await fetch(`/api/vendors/${editVendorId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -271,7 +274,6 @@ export default function VendorManagementPage() {
         currentEvent: editForm.currentEvent
       })
     });
-    setEditSaving(false);
     if (!response.ok) {
       const msg = await response.text();
       alert(msg || "Failed to update vendor");
@@ -299,7 +301,7 @@ export default function VendorManagementPage() {
     );
     setEditVendorId(null);
     setEditForm(null);
-  };
+  });
 
   // Skeleton rows for loading state
   const SkeletonTableRows = () => (
@@ -472,11 +474,11 @@ export default function VendorManagementPage() {
               placeholder="Add remarks"
             />
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setRatingVendorId(null)}>
+              <button className="btn-outline hover-text" type="button" onClick={() => setRatingVendorId(null)} disabled={rating}>
                 Cancel
               </button>
-              <button className="btn-primary" type="button" onClick={handleSubmitRating}>
-                Save Rating
+              <button className="btn-primary" type="button" onClick={handleSubmitRating} disabled={rating}>
+                {rating ? "Saving…" : "Save Rating"}
               </button>
             </div>
           </div>
@@ -670,11 +672,11 @@ export default function VendorManagementPage() {
               </>
             ) : null}
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setIsAddOpen(false)}>
+              <button className="btn-outline hover-text" type="button" onClick={() => setIsAddOpen(false)} disabled={creating}>
                 Cancel
               </button>
-              <button className="btn-primary" type="button" onClick={handleCreateVendor}>
-                Save Vendor
+              <button className="btn-primary" type="button" onClick={handleCreateVendor} disabled={creating}>
+                {creating ? "Saving…" : "Save Vendor"}
               </button>
             </div>
           </div>
@@ -727,7 +729,7 @@ export default function VendorManagementPage() {
               </>
             ) : null}
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => { setEditVendorId(null); setEditForm(null); }}>
+              <button className="btn-outline hover-text" type="button" onClick={() => { setEditVendorId(null); setEditForm(null); }} disabled={editSaving}>
                 Cancel
               </button>
               <button className="btn-primary" type="button" onClick={handleSaveEdit} disabled={editSaving}>

@@ -3154,3 +3154,41 @@ select[multiple].input { min-height: 120px; background-image: none; }
 .rs-queries > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 .rs-queries ul { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; list-style: none; }
 .rs-queries li { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+
+/* ---------- Expense claim: two ways to file ---------- */
+.claim-mode { border: 0; padding: 0; margin: 0 0 16px; }
+.claim-lock { border: 0; padding: 0; margin: 0; min-width: 0; }
+.claim-mode-options { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.claim-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 240px;
+  padding: 10px 12px;
+  border: 1px solid var(--gray-200);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.claim-mode-option:hover { border-color: var(--ink); }
+.claim-mode-option:focus-within { border-color: var(--ink); box-shadow: 0 0 0 2px var(--gray-100); }
+.claim-mode-option input { margin-top: 3px; }
+.claim-mode-option > span { display: flex; flex-direction: column; gap: 2px; }
+.claim-mode-option .muted { font-size: 12px; }
+
+.claim-combined { display: flex; flex-direction: column; gap: 12px; }
+.claim-combined-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.claim-field { display: flex; flex-direction: column; gap: 4px; }
+.claim-field .auth-label { margin: 0; }
+
+.claim-success,
+.claim-error { margin: 0 0 12px; font-size: 13px; }
+.claim-success { color: var(--ink); }
+.claim-error { color: var(--red); }
+.claim-row-error { display: block; margin-top: 4px; font-size: 11px; color: var(--red); }
+
+@media (max-width: 640px) {
+  .claim-mode-options { flex-direction: column; }
+  /* In a column the 240px basis would be a height. */
+  .claim-mode-option { flex: 0 0 auto; }
+  .claim-combined-grid { grid-template-columns: minmax(0, 1fr); }
+}

@@ -94,14 +94,53 @@ export default function TopbarActions() {
     fetch("/api/auth/me").then((r) => r.ok ? r.json() : null).then((u) => u && setUser(u)).catch(() => {});
   }, []);
 
-  const loadNotifications = useCallback(() => {
-    fetch("/api/notifications").then((r) => r.ok ? r.json() : []).then(setNotifications).catch(() => {});
+  /* Every open tab used to poll this every 30 s whether or not anyone was
+     looking at it, and people keep the ERP open all day in several tabs — that
+     is a database round trip per tab per 30 s for nothing. */
+  const loadingRef = useRef(false);
+  const lastLoadRef = useRef(0);
+
+  const loadNotifications = useCallback(async () => {
+    /* A slow response must not let the interval stack a second request on top
+       of the first — they would both be in flight against the same list. */
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    try {
+      const res = await fetch("/api/notifications");
+      if (res.ok) setNotifications(await res.json());
+    } catch {
+      /* A failed poll leaves the list as it was; the next one retries. */
+    } finally {
+      /* Stamped on the attempt, not on success, so a failing endpoint is not
+         re-hit on every visibility change. */
+      lastLoadRef.current = Date.now();
+      loadingRef.current = false;
+    }
   }, []);
 
   useEffect(() => {
-    loadNotifications();
-    const interval = setInterval(loadNotifications, 30000);
-    return () => clearInterval(interval);
+    let interval: ReturnType<typeof setInterval> | undefined;
+
+    const sync = () => {
+      if (document.visibilityState !== "visible") {
+        if (interval !== undefined) {
+          clearInterval(interval);
+          interval = undefined;
+        }
+        return;
+      }
+      /* Back in front: catch up only if the list has gone stale, so flicking
+         between tabs does not fire a request each time. */
+      if (Date.now() - lastLoadRef.current >= 30000) loadNotifications();
+      if (interval === undefined) interval = setInterval(loadNotifications, 60000);
+    };
+
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (interval !== undefined) clearInterval(interval);
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [loadNotifications]);
 
   useEffect(() => {

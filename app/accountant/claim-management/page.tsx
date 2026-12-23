@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import BillButtons from "../../components/BillButtons";
 
 type TeamMember = {
   id: string;
@@ -53,26 +54,6 @@ export default function AccountantClaimManagementPage() {
   const [claims, setClaims] = useState<ExpenseClaim[]>([]);
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [loadingPreview, setLoadingPreview] = useState(false);
-
-  const openSignedUrl = useCallback(async (rawUrl: string, mode: "preview" | "tab") => {
-    try {
-      setLoadingPreview(true);
-      const res = await fetch(`/api/uploads/view?url=${encodeURIComponent(rawUrl)}`);
-      if (!res.ok) throw new Error("Failed to get signed URL");
-      const { signedUrl } = await res.json();
-      if (mode === "preview") {
-        setPreviewUrl(signedUrl);
-      } else {
-        window.open(signedUrl, "_blank");
-      }
-    } catch (err) {
-      console.error(err);
-      alert("Could not load the file. Please try again.");
-    } finally {
-      setLoadingPreview(false);
-    }
-  }, []);
 
   useEffect(() => {
     const loadData = async () => {
@@ -170,8 +151,6 @@ export default function AccountantClaimManagementPage() {
     setClaims((prev) => prev.map((claim) => (claim.id === claimId ? { ...claim, status } : claim)));
   };
 
-  const isImage = (fileType: string) => fileType.startsWith("image/") || /\.(jpg|jpeg|png|gif|webp)$/i.test(fileType);
-
   return (
     <>
       <section className="page-header">
@@ -233,7 +212,6 @@ export default function AccountantClaimManagementPage() {
                           <tbody>
                             {memberClaims.map((claim) => {
                               const total = claim.items.reduce((sum, item) => sum + item.amount, 0);
-                              const hasAttachments = claim.attachments.length > 0;
                               return (
                                 <tr key={claim.id}>
                                   <td>{claim.id.slice(0, 8).toUpperCase()}</td>
@@ -243,37 +221,7 @@ export default function AccountantClaimManagementPage() {
                                   <td className="muted">{claim.items.map((item) => item.location).filter(Boolean).join(", ") || "—"}</td>
                                   <td style={{ fontWeight: 600 }}>₹{total.toLocaleString("en-IN")}</td>
                                   <td>
-                                    {hasAttachments ? (
-                                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                        {claim.attachments.map((att) => (
-                                          isImage(att.fileType) ? (
-                                            <button
-                                              key={att.id}
-                                              type="button"
-                                              className="finance-edit-btn"
-                                              disabled={loadingPreview}
-                                              onClick={() => openSignedUrl(att.fileUrl, "preview")}
-                                              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-                                            >
-                                              {loadingPreview ? "⏳" : "🖼"} View
-                                            </button>
-                                          ) : (
-                                            <button
-                                              key={att.id}
-                                              type="button"
-                                              className="finance-edit-btn"
-                                              disabled={loadingPreview}
-                                              onClick={() => openSignedUrl(att.fileUrl, "tab")}
-                                              style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "none", cursor: "pointer" }}
-                                            >
-                                              {loadingPreview ? "⏳" : "📄"} View PDF
-                                            </button>
-                                          )
-                                        ))}
-                                      </div>
-                                    ) : (
-                                      <span className="muted">—</span>
-                                    )}
+                                    <BillButtons attachments={claim.attachments} onPreview={setPreviewUrl} />
                                   </td>
                                   <td>
                                     <select

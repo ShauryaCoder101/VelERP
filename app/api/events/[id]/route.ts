@@ -4,37 +4,15 @@ import type { Prisma } from "@prisma/client";
 import { getRequestUser, requireMinLevel } from "../../../../lib/rbac-server";
 import { createNotification } from "../../../../lib/notifications";
 
-/* Named fields rather than `include`, because `include` pulls every scalar and
-   Upload.sizeBytes is a BigInt — which Response.json throws on. These five are
-   exactly what the event page consumes: app/(dashboard)/events/[id]/page.tsx
-   (UploadItem) and app/components/EventMedia.tsx (UploadRecord) read id,
-   fileUrl, fileType, createdAt and user; sizeBytes is carried too, but only
-   through serializeEvent below, which converts it. */
-const uploadSelect = {
-  id: true,
-  fileUrl: true,
-  fileType: true,
-  createdAt: true,
-  sizeBytes: true,
-  user: { select: { id: true, name: true } }
-} as const;
-
-/* lib/db.ts installs a BigInt→JSON fallback, but this route is the one that
-   actually breaks without a conversion, so it converts explicitly: the client
-   gets `number | null`, which is what a JS consumer can do arithmetic on. */
-const serializeEvent = <T extends { uploads: { sizeBytes: bigint | null }[] }>(event: T) => ({
-  ...event,
-  uploads: event.uploads.map((upload) => ({
-    ...upload,
-    sizeBytes: upload.sizeBytes === null ? null : Number(upload.sizeBytes)
-  }))
-});
-
+/* Uploads are deliberately NOT here. One event can hold tens of thousands of
+   them, and this payload is read on every open of the event page and by the
+   accountant's event page, neither of which needs the file list to render —
+   the gallery fetches it from GET /api/events/[id]/uploads instead. Nothing
+   left in this include is a BigInt, so the response needs no conversion. */
 const eventInclude = {
   vendors: { include: { vendor: true } },
   artists: { include: { artist: true } },
   teamMembers: { include: { user: { select: { id: true, name: true, designation: true, email: true } } } },
-  uploads: { select: uploadSelect, orderBy: { createdAt: "desc" as const } },
   claims: {
     include: {
       user: { select: { id: true, name: true, designation: true } },
@@ -64,7 +42,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     include: eventInclude
   });
   if (!event) return new Response("Not found", { status: 404 });
-  return Response.json(serializeEvent(event));
+  return Response.json(event);
 }
 
 export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -202,7 +180,5 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     await createNotification(userId, "event_closed", "Event Closed", `${userName} closed event "${event.eventName}" for ${event.companyName}`);
   }
 
-  /* PATCH re-reads through the same include, so its response carries the same
-     BigInt and needs the same conversion. */
-  return Response.json(event ? serializeEvent(event) : null);
+  return Response.json(event);
 }

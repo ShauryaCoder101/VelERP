@@ -1,20 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import EventMedia from "../../../components/EventMedia";
 import EventArtifacts from "../../../components/EventArtifacts";
+import BillButtons from "../../../components/BillButtons";
 import { normalizeRole } from "../../../../lib/rbac";
 import { isManagingDirector } from "../../../../lib/event-artifacts";
-
-type UploadItem = {
-  id: string;
-  fileUrl: string;
-  fileType: string;
-  createdAt: string;
-  user: { id: string; name: string };
-};
+import { decodeEventUploads } from "../../../../lib/event-uploads-wire";
 
 type ExpenseItemRow = {
   id: string;
@@ -67,7 +61,9 @@ type EventDetail = {
   vendors: { vendor: { id: string; companyName: string; phone: string; work: string; location?: string; gstin?: string; panCard?: string; pocName?: string } }[];
   artists: { artist: { id: string; name: string; phone: string; category: string; location?: string; socialLink?: string } }[];
   teamMembers: { user: { id: string; name: string; designation: string; email: string } }[];
-  uploads: UploadItem[];
+  /* `uploads` is deliberately absent: one event carries 7,452 files, which was
+     3.4 MB of JSON on a route Vercel caps at 4.5 MB. They come from
+     /api/events/:id/uploads instead, in a compact wire form. */
   claims: ClaimItem[];
   finances: any[];
 };
@@ -142,7 +138,6 @@ export default function EventDetailPage() {
   const [ev, setEv] = useState<EventDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [billPreviewUrl, setBillPreviewUrl] = useState<string | null>(null);
-  const [loadingBillPreview, setLoadingBillPreview] = useState(false);
   const [costSheetUploading, setCostSheetUploading] = useState(false);
   const [closingSheetUploading, setClosingSheetUploading] = useState(false);
 
@@ -187,6 +182,46 @@ export default function EventDetailPage() {
   };
 
   useEffect(() => { loadEvent(); }, [id]);
+
+  /* The media list is its own request, fired alongside loadEvent rather than
+     after it, so the page paints as soon as the event arrives - the gallery was
+     holding up everything else on the screen. */
+  const [uploads, setUploads] = useState<ReturnType<typeof decodeEventUploads> | null>(null);
+  const [uploadsFailed, setUploadsFailed] = useState(false);
+  /* Retry had no visible effect until the response came back, so on the event whose list
+     is slow because it is large people clicked it again and again, each click costing
+     another findMany over every file of that event. */
+  const [uploadsLoading, setUploadsLoading] = useState(false);
+  /* Bumped per request so a response for the event we have just navigated away
+     from is dropped instead of painting the wrong gallery. */
+  const uploadsRequest = useRef(0);
+
+  const loadUploads = useCallback(() => {
+    const token = ++uploadsRequest.current;
+    setUploadsLoading(true);
+    fetch(`/api/events/${id}/uploads`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("uploads"))))
+      .then((payload) => {
+        if (token !== uploadsRequest.current) return;
+        setUploadsLoading(false);
+        setUploads(decodeEventUploads(payload));
+        setUploadsFailed(false);
+      })
+      .catch(() => {
+        if (token !== uploadsRequest.current) return;
+        setUploadsLoading(false);
+        /* A failed REFRESH must keep the list that is on screen - EventMedia is
+           holding uploads in progress. Only a failed first load has nothing to
+           show, and that is the only case the retry button appears in. */
+        setUploadsFailed(true);
+      });
+  }, [id]);
+
+  useEffect(() => {
+    setUploads(null);
+    setUploadsFailed(false);
+    loadUploads();
+  }, [loadUploads]);
 
   useEffect(() => {
     fetch("/api/auth/me").then((r) => r.ok ? r.json() : null).then((u) => u && setCurrentUser({ id: u.id, role: u.role })).catch(() => {});
@@ -296,27 +331,6 @@ export default function EventDetailPage() {
     setCostSheetUploading(false);
   };
 
-  // Bill preview handler
-  const openBillUrl = async (rawUrl: string, mode: "preview" | "tab") => {
-    try {
-      setLoadingBillPreview(true);
-      const res = await fetch(`/api/uploads/view?url=${encodeURIComponent(rawUrl)}`);
-      if (!res.ok) throw new Error("Failed to get signed URL");
-      const { signedUrl } = await res.json();
-      if (mode === "preview") {
-        setBillPreviewUrl(signedUrl);
-      } else {
-        window.open(signedUrl, "_blank");
-      }
-    } catch (err) {
-      console.error(err);
-      alert("Could not load the bill. Please try again.");
-    } finally {
-      setLoadingBillPreview(false);
-    }
-  };
-
-  const isBillImage = (fileType: string) => fileType.startsWith("image/") || /\.(jpg|jpeg|png|gif|webp)$/i.test(fileType);
 
   // Finance handlers
   const openFinanceEdit = (vendorId: string) => {
@@ -794,37 +808,7 @@ export default function EventDetailPage() {
                           <td>{claim.items.length} item{claim.items.length !== 1 ? "s" : ""}</td>
                           <td style={{ fontWeight: 600 }}>₹{total.toLocaleString("en-IN")}</td>
                           <td>
-                            {claim.attachments && claim.attachments.length > 0 ? (
-                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                {claim.attachments.map((att) => (
-                                  isBillImage(att.fileType) ? (
-                                    <button
-                                      key={att.id}
-                                      type="button"
-                                      className="finance-edit-btn"
-                                      disabled={loadingBillPreview}
-                                      onClick={() => openBillUrl(att.fileUrl, "preview")}
-                                      style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-                                    >
-                                      {loadingBillPreview ? "⏳" : "🖼"} View
-                                    </button>
-                                  ) : (
-                                    <button
-                                      key={att.id}
-                                      type="button"
-                                      className="finance-edit-btn"
-                                      disabled={loadingBillPreview}
-                                      onClick={() => openBillUrl(att.fileUrl, "tab")}
-                                      style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-                                    >
-                                      {loadingBillPreview ? "⏳" : "📄"} View PDF
-                                    </button>
-                                  )
-                                ))}
-                              </div>
-                            ) : (
-                              <span className="muted">—</span>
-                            )}
+                            <BillButtons attachments={claim.attachments ?? []} onPreview={setBillPreviewUrl} />
                           </td>
                           <td className="muted">{fmt(claim.createdAt)}</td>
                         </tr>
@@ -846,7 +830,34 @@ export default function EventDetailPage() {
         </div>
       </section>
 
-      <EventMedia eventId={ev.id} uploads={ev.uploads} onUploaded={loadEvent} />
+      {uploads === null ? (
+        <section className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-header">
+            <h2>Event Media</h2>
+          </div>
+          <div className="panel-body">
+            {uploadsFailed && !uploadsLoading ? (
+              <div className="empty-state">
+                <p>The file list could not be loaded.</p>
+                <button className="btn-outline hover-text" type="button" onClick={loadUploads}>
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div aria-busy="true" aria-label="Loading event media">
+                <div className="skeleton skeleton-text long" />
+                <div className="skeleton skeleton-text medium" />
+                <div className="skeleton skeleton-text short" />
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
+        /* Never conditionally swapped out once mounted: EventMedia holds the
+           uploads still in flight, and unmounting it on a refresh would throw
+           them away mid-upload. */
+        <EventMedia eventId={ev.id} uploads={uploads} onUploaded={loadUploads} />
+      )}
 
       {/* Artifacts load and save themselves — they are not part of the event
           payload, and deliberately not part of `uploads`. */}

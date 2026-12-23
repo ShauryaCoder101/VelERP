@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
+import { newClientId } from "../../../lib/client-id";
 
 type VendorSummary = { id: string; companyName: string };
 type ArtistSummary = { id: string; name: string };
@@ -40,6 +42,30 @@ const fmt = (iso: string) => {
   catch { return iso; }
 };
 
+/* One mapping for the list and for a freshly created event: POST answers with the same
+   shape GET does, so the card is built from what the server actually stored. Building the
+   chips from the local form instead meant a replayed create rendered the stored event's
+   name next to vendors that were only ticked in this browser. */
+const toCard = (e: any): EventCard => ({
+  id: e.id,
+  companyName: e.companyName,
+  eventName: e.eventName,
+  pocName: e.pocName,
+  pocPhone: e.pocPhone,
+  phase: e.phase,
+  fromDate: e.fromDate,
+  toDate: e.toDate,
+  vendorIds: (e.vendors ?? []).map((ev: any) => ev.vendorId ?? ev.vendor?.id),
+  artistIds: (e.artists ?? []).map((ea: any) => ea.artistId ?? ea.artist?.id),
+  teamMemberIds: (e.teamMembers ?? []).map((et: any) => et.userId ?? et.user?.id),
+  vendorNames: (e.vendors ?? []).map((ev: any) => ev.vendor?.companyName ?? "").filter(Boolean),
+  artistNames: (e.artists ?? []).map((ea: any) => ea.artist?.name ?? "").filter(Boolean),
+  /* Read the roster off the event itself: /api/team is ACTIVE-only, so a member who has
+     since left would be missing from it and used to render a blank chip on the historic
+     event they actually worked. */
+  teamNames: (e.teamMembers ?? []).map((et: any) => et.user?.name ?? "").filter(Boolean)
+});
+
 const SkeletonEventCards = () => (
   <section style={{ marginTop: 8 }}>
     <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
@@ -73,6 +99,20 @@ export default function EventsPage() {
   const [artists, setArtists] = useState<ArtistSummary[]>([]);
   const [team, setTeam] = useState<TeamSummary[]>([]);
   const [addOpen, setAddOpen] = useState(false);
+  /* The three pickers are only needed once the Add Event form is open, and each list is
+     its own round trip to a database a continent away — keep them off first paint. */
+  const [pickersLoaded, setPickersLoaded] = useState(false);
+  const [pickersLoading, setPickersLoading] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const { busy: saving, run: runSave } = useSubmitLock();
+
+  /* Same id on every retry of one form, so a second click cannot create a second event.
+     A new one is minted only once this one has actually been consumed by the server (a
+     create, a replay or a 409) - NOT when the form is opened or reset. Re-minting on open
+     is how a dropped response still produced a duplicate: the event had committed, the
+     user closed the modal, pressed "+ Add Event", retyped it, and that second Save
+     carried a brand-new id. */
+  const [formId, setFormId] = useState(newClientId);
 
   const [form, setForm] = useState({
     companyName: "", eventName: "", pocName: "", pocPhone: "",
@@ -82,48 +122,31 @@ export default function EventsPage() {
 
   useEffect(() => {
     setLoading(true);
+    fetch("/api/events")
+      .then((r) => r.json())
+      .then((evData: any[]) => {
+        setEvents(evData.map(toCard));
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
+  }, []);
+
+  /* Left unloaded on failure so the next time the form is opened it tries again. */
+  const loadPickers = () => {
+    if (pickersLoaded || pickersLoading) return;
+    setPickersLoading(true);
     Promise.all([
-      fetch("/api/events").then((r) => r.json()),
       fetch("/api/vendors").then((r) => r.json()),
       fetch("/api/artists").then((r) => r.json()),
       fetch("/api/team").then((r) => r.json())
-    ]).then(([evData, vData, aData, tData]) => {
-      const vendorMap = new Map(vData.map((v: any) => [v.id, v.companyName]));
-      const artistMap = new Map(aData.map((a: any) => [a.id, a.name]));
-      const teamMap = new Map(tData.map((t: any) => [t.id, t.name]));
-
+    ]).then(([vData, aData, tData]) => {
       setVendors(vData.map((v: any) => ({ id: v.id, companyName: v.companyName })));
       setArtists(aData.map((a: any) => ({ id: a.id, name: a.name })));
       setTeam(tData.map((t: any) => ({ id: t.id, name: t.name, designation: t.designation })));
-      setEvents(evData.map((e: any) => {
-        const vIds = (e.vendors ?? []).map((ev: any) => ev.vendorId ?? ev.vendor?.id);
-        const aIds = (e.artists ?? []).map((ea: any) => ea.artistId ?? ea.artist?.id);
-        const tIds = (e.teamMembers ?? []).map((et: any) => et.userId ?? et.user?.id);
-        return {
-          id: e.id,
-          companyName: e.companyName,
-          eventName: e.eventName,
-          pocName: e.pocName,
-          pocPhone: e.pocPhone,
-          phase: e.phase,
-          fromDate: e.fromDate,
-          toDate: e.toDate,
-          vendorIds: vIds,
-          artistIds: aIds,
-          teamMemberIds: tIds,
-          vendorNames: vIds.map((vid: string) => vendorMap.get(vid) ?? ""),
-          artistNames: aIds.map((aid: string) => artistMap.get(aid) ?? ""),
-          /* Read the roster off the event itself: /api/team is ACTIVE-only, so a member
-             who has since left is absent from teamMap and used to render a blank chip
-             on the historic event they actually worked. */
-          teamNames: (e.teamMembers ?? [])
-            .map((et: any) => et.user?.name ?? teamMap.get(et.userId ?? et.user?.id) ?? "")
-            .filter(Boolean)
-        };
-      }));
-      setLoading(false);
-    }).catch(() => setLoading(false));
-  }, []);
+      setPickersLoaded(true);
+      setPickersLoading(false);
+    }).catch(() => setPickersLoading(false));
+  };
 
   const grouped = useMemo(() => {
     const map: Record<string, EventCard[]> = {};
@@ -141,39 +164,56 @@ export default function EventsPage() {
 
   const resetForm = () => {
     setForm({ companyName: "", eventName: "", pocName: "", pocPhone: "", phase: "IDEATION", fromDate: "", toDate: "", vendorIds: [], artistIds: [], teamMemberIds: [] });
+    setCreateError("");
   };
 
-  const handleCreate = async () => {
-    const res = await fetch("/api/events", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form)
+  const handleCreate = () =>
+    runSave(async () => {
+      setCreateError("");
+      let res: Response;
+      try {
+        res = await fetch("/api/events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...form, id: formId })
+        });
+      } catch {
+        /* The form is left exactly as it was: pressing Save again resends the same id,
+           so a request that did reach the server cannot produce a second event. */
+        setCreateError("Could not reach the server. Check your connection and press Save Event again.");
+        return;
+      }
+      if (!res.ok) {
+        /* A 409 means this id belongs to someone else's event, so it can never succeed:
+           the next Save has to carry a different one. */
+        if (res.status === 409) setFormId(newClientId());
+        setCreateError((await res.text()) || "Could not create this event. Try again.");
+        return;
+      }
+      const created = await res.json();
+      const card = toCard(created);
+      /* A replayed create answers 200 with the event that already exists; adding it again
+         would put two identical cards on the board. */
+      setEvents((prev) => (prev.some((e) => e.id === card.id) ? prev : [card, ...prev]));
+      /* The id has been used either way, so the next Save needs a fresh one. */
+      setFormId(newClientId());
+
+      if (created.replayed) {
+        /* The event was committed by the earlier attempt and this request's body was
+           never applied, so the card now on the board is the event as STORED, not what
+           is typed here - the modal must not just close as if the edit had landed.
+           Clearing the fields also leaves Save disabled, so nobody turns this into a
+           second event by pressing it again. */
+        resetForm();
+        setCreateError(
+          "This event had already been created a few moments ago, so the changes you just made were not saved. Close this form and open the event from the board to edit it."
+        );
+        return;
+      }
+
+      setAddOpen(false);
+      resetForm();
     });
-    if (!res.ok) {
-      alert((await res.text()) || "Failed to create event");
-      return;
-    }
-    const created = await res.json();
-    const card: EventCard = {
-      id: created.id,
-      companyName: created.companyName,
-      eventName: created.eventName,
-      pocName: created.pocName,
-      pocPhone: created.pocPhone,
-      phase: created.phase,
-      fromDate: created.fromDate,
-      toDate: created.toDate,
-      vendorIds: form.vendorIds,
-      artistIds: form.artistIds,
-      teamMemberIds: form.teamMemberIds,
-      vendorNames: form.vendorIds.map((vid) => vendors.find((v) => v.id === vid)?.companyName ?? ""),
-      artistNames: form.artistIds.map((aid) => artists.find((a) => a.id === aid)?.name ?? ""),
-      teamNames: form.teamMemberIds.map((tid) => team.find((t) => t.id === tid)?.name ?? "")
-    };
-    setEvents((prev) => [card, ...prev]);
-    setAddOpen(false);
-    resetForm();
-  };
 
   const toggleMulti = (field: "vendorIds" | "artistIds" | "teamMemberIds", id: string) => {
     setForm((prev) => ({
@@ -190,7 +230,7 @@ export default function EventsPage() {
             <h1>Events</h1>
             <p>All events grouped by phase.</p>
           </div>
-          <button className="btn-primary" type="button" onClick={() => { resetForm(); setAddOpen(true); }}>
+          <button className="btn-primary" type="button" onClick={() => { resetForm(); loadPickers(); setAddOpen(true); }}>
             + Add Event
           </button>
         </div>
@@ -297,40 +337,61 @@ export default function EventsPage() {
 
             <label className="auth-label">Velocity Team Members</label>
             <div className="checkbox-list">
-              {team.map((t) => (
-                <label key={t.id} className="checkbox-option">
-                  <input type="checkbox" checked={form.teamMemberIds.includes(t.id)} onChange={() => toggleMulti("teamMemberIds", t.id)} />
-                  <span>{t.name} <span className="muted">({t.designation})</span></span>
-                </label>
-              ))}
+              {!pickersLoaded ? (
+                <p className="muted">{pickersLoading ? "Loading…" : "Could not load the team list. Close and reopen this form to try again."}</p>
+              ) : (
+                <>
+                  {team.map((t) => (
+                    <label key={t.id} className="checkbox-option">
+                      <input type="checkbox" checked={form.teamMemberIds.includes(t.id)} onChange={() => toggleMulti("teamMemberIds", t.id)} />
+                      <span>{t.name} <span className="muted">({t.designation})</span></span>
+                    </label>
+                  ))}
+                  {team.length === 0 && <p className="muted">No team members in system yet.</p>}
+                </>
+              )}
             </div>
 
             <label className="auth-label">Vendors Involved</label>
             <div className="checkbox-list">
-              {vendors.map((v) => (
-                <label key={v.id} className="checkbox-option">
-                  <input type="checkbox" checked={form.vendorIds.includes(v.id)} onChange={() => toggleMulti("vendorIds", v.id)} />
-                  <span>{v.companyName}</span>
-                </label>
-              ))}
-              {vendors.length === 0 && <p className="muted">No vendors in system yet.</p>}
+              {!pickersLoaded ? (
+                <p className="muted">{pickersLoading ? "Loading…" : "Could not load the vendor list. Close and reopen this form to try again."}</p>
+              ) : (
+                <>
+                  {vendors.map((v) => (
+                    <label key={v.id} className="checkbox-option">
+                      <input type="checkbox" checked={form.vendorIds.includes(v.id)} onChange={() => toggleMulti("vendorIds", v.id)} />
+                      <span>{v.companyName}</span>
+                    </label>
+                  ))}
+                  {vendors.length === 0 && <p className="muted">No vendors in system yet.</p>}
+                </>
+              )}
             </div>
 
             <label className="auth-label">Artists Involved</label>
             <div className="checkbox-list">
-              {artists.map((a) => (
-                <label key={a.id} className="checkbox-option">
-                  <input type="checkbox" checked={form.artistIds.includes(a.id)} onChange={() => toggleMulti("artistIds", a.id)} />
-                  <span>{a.name}</span>
-                </label>
-              ))}
-              {artists.length === 0 && <p className="muted">No artists in system yet.</p>}
+              {!pickersLoaded ? (
+                <p className="muted">{pickersLoading ? "Loading…" : "Could not load the artist list. Close and reopen this form to try again."}</p>
+              ) : (
+                <>
+                  {artists.map((a) => (
+                    <label key={a.id} className="checkbox-option">
+                      <input type="checkbox" checked={form.artistIds.includes(a.id)} onChange={() => toggleMulti("artistIds", a.id)} />
+                      <span>{a.name}</span>
+                    </label>
+                  ))}
+                  {artists.length === 0 && <p className="muted">No artists in system yet.</p>}
+                </>
+              )}
             </div>
 
+            {createError && <p style={{ color: "var(--red)", marginTop: 12 }}>{createError}</p>}
+
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setAddOpen(false)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleCreate} disabled={!form.eventName || !form.companyName || !form.fromDate || !form.toDate}>
-                Save Event
+              <button className="btn-outline hover-text" type="button" onClick={() => setAddOpen(false)} disabled={saving}>Cancel</button>
+              <button className="btn-primary" type="button" onClick={handleCreate} disabled={saving || !form.eventName || !form.companyName || !form.fromDate || !form.toDate}>
+                {saving ? "Saving…" : "Save Event"}
               </button>
             </div>
           </div>

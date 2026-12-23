@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { normalizeRole, ROLE_LEVELS } from "../../../lib/rbac";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 const ALL_ROLES = [
   "MANAGING_DIRECTOR", "HEAD_OF_OPERATIONS", "HEAD_OF_SPECIAL_PROJECTS",
@@ -28,6 +29,8 @@ export default function AdminPage() {
   const [authorized, setAuthorized] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [currentUserId, setCurrentUserId] = useState("");
+
+  const { busy, run } = useSubmitLock();
 
   const [addOpen, setAddOpen] = useState(false);
   const [addForm, setAddForm] = useState({ uid: "", name: "", email: "", designation: "", role: "INTERN", team: "", password: "" });
@@ -71,13 +74,19 @@ export default function AdminPage() {
     }
   };
 
-  const handleAdd = async () => {
+  const handleAdd = () => run(async () => {
     setActionError("");
-    const res = await fetch("/api/team", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(addForm)
-    });
+    let res: Response;
+    try {
+      res = await fetch("/api/team", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(addForm)
+      });
+    } catch {
+      setActionError("Could not reach the server. Check your connection and try again.");
+      return;
+    }
     if (!res.ok) {
       setActionError(await readError(res, "Could not create this user."));
       return;
@@ -85,9 +94,9 @@ export default function AdminPage() {
     setAddOpen(false);
     setAddForm({ uid: "", name: "", email: "", designation: "", role: "INTERN", team: "", password: "" });
     load();
-  };
+  });
 
-  const handleChangePw = async () => {
+  const handleChangePw = () => run(async () => {
     if (!pwOpen || !newPw) return;
     setActionError("");
     const res = await fetch(`/api/admin/users/${pwOpen.id}`, {
@@ -101,9 +110,9 @@ export default function AdminPage() {
     }
     setPwOpen(null);
     setNewPw("");
-  };
+  });
 
-  const handleEdit = async () => {
+  const handleEdit = () => run(async () => {
     if (!editOpen) return;
     setActionError("");
     const res = await fetch(`/api/admin/users/${editOpen.id}`, {
@@ -117,9 +126,9 @@ export default function AdminPage() {
     }
     setEditOpen(null);
     load();
-  };
+  });
 
-  const handleDelete = async () => {
+  const handleDelete = () => run(async () => {
     if (!deleteConfirm) return;
     setActionError("");
     const res = await fetch(`/api/admin/users/${deleteConfirm.id}`, { method: "DELETE" });
@@ -129,7 +138,7 @@ export default function AdminPage() {
     }
     setDeleteConfirm(null);
     load();
-  };
+  });
 
   const openEdit = (u: User) => {
     setActionError("");
@@ -215,7 +224,7 @@ export default function AdminPage() {
             {actionError ? <p className="auth-error" role="alert">{actionError}</p> : null}
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setAddOpen(false)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleAdd} disabled={!addForm.uid || !addForm.name || !addForm.email}>Create User</button>
+              <button className="btn-primary" type="button" onClick={handleAdd} disabled={busy || !addForm.uid || !addForm.name || !addForm.email}>{busy ? "Creating…" : "Create User"}</button>
             </div>
           </div>
         </div>
@@ -232,7 +241,7 @@ export default function AdminPage() {
             {actionError ? <p className="auth-error" role="alert">{actionError}</p> : null}
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setPwOpen(null)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleChangePw} disabled={!newPw}>Save Password</button>
+              <button className="btn-primary" type="button" onClick={handleChangePw} disabled={busy || !newPw}>{busy ? "Saving…" : "Save Password"}</button>
             </div>
           </div>
         </div>
@@ -263,7 +272,7 @@ export default function AdminPage() {
             {actionError ? <p className="auth-error" role="alert">{actionError}</p> : null}
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setEditOpen(null)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleEdit}>Save Changes</button>
+              <button className="btn-primary" type="button" onClick={handleEdit} disabled={busy}>{busy ? "Saving…" : "Save Changes"}</button>
             </div>
           </div>
         </div>
@@ -279,7 +288,7 @@ export default function AdminPage() {
             {actionError ? <p className="auth-error" role="alert">{actionError}</p> : null}
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setDeleteConfirm(null)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleDelete} style={{ background: "var(--red)" }}>Delete User</button>
+              <button className="btn-primary" type="button" onClick={handleDelete} disabled={busy} style={{ background: "var(--red)" }}>{busy ? "Deleting…" : "Delete User"}</button>
             </div>
           </div>
         </div>

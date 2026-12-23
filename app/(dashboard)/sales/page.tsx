@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 /* ── Types ── */
 type UserRef = { id: string; name: string };
@@ -142,7 +143,10 @@ export default function SalesPage() {
   const departedLeadOwner = editingLeadOwner && !team.some(t => t.id === editingLeadOwner.id) ? editingLeadOwner : null;
 
   /* ── CRUD ── */
-  const handleSave = async () => {
+  const { busy: saving, run: runSave } = useSubmitLock();
+  const { busy: deleting, run: runDelete } = useSubmitLock();
+
+  const handleSave = () => runSave(async () => {
     const isEdit = !!editItem;
     let url = "";
     let payload: unknown = {};
@@ -180,9 +184,9 @@ export default function SalesPage() {
     setAddOpen(false);
     setEditItem(null);
     resetForms();
-  };
+  });
 
-  const handleDelete = async () => {
+  const handleDelete = () => runDelete(async () => {
     if (!deleteItem) return;
     let url = "";
     if (tab === "leads") url = `/api/sales/leads/${deleteItem.id}`;
@@ -196,7 +200,7 @@ export default function SalesPage() {
     if (tab === "contacts") setContacts(prev => prev.filter(x => x.id !== deleteItem.id));
     if (tab === "accounts") setAccounts(prev => prev.filter(x => x.id !== deleteItem.id));
     setDeleteItem(null);
-  };
+  });
 
   return (
     <>
@@ -443,9 +447,9 @@ export default function SalesPage() {
             </>)}
 
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => { setAddOpen(false); setEditItem(null); }}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleSave}>
-                {editItem ? "Save Changes" : `Add ${addTarget === "lead" ? "Lead" : addTarget === "contact" ? "Contact" : "Account"}`}
+              <button className="btn-outline hover-text" type="button" onClick={() => { setAddOpen(false); setEditItem(null); }} disabled={saving}>Cancel</button>
+              <button className="btn-primary" type="button" onClick={handleSave} disabled={saving}>
+                {saving ? "Saving…" : editItem ? "Save Changes" : `Add ${addTarget === "lead" ? "Lead" : addTarget === "contact" ? "Contact" : "Account"}`}
               </button>
             </div>
           </div>
@@ -459,8 +463,8 @@ export default function SalesPage() {
             <h3>Delete {tab === "leads" ? "Lead" : tab === "contacts" ? "Contact" : "Account"}</h3>
             <p>Are you sure you want to delete <strong>{deleteItem.name || deleteItem.companyName}</strong>? This cannot be undone.</p>
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setDeleteItem(null)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleDelete} style={{ background: "var(--red)" }}>Delete</button>
+              <button className="btn-outline hover-text" type="button" onClick={() => setDeleteItem(null)} disabled={deleting}>Cancel</button>
+              <button className="btn-primary" type="button" onClick={handleDelete} disabled={deleting} style={{ background: "var(--red)" }}>{deleting ? "Deleting…" : "Delete"}</button>
             </div>
           </div>
         </div>

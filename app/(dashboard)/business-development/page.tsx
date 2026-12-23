@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 type BdCall = {
   id: string;
@@ -52,7 +53,9 @@ export default function BusinessDevelopmentPage() {
     return Object.values(counts).sort((a, b) => b.count - a.count);
   }, [calls]);
 
-  const handleAdd = async () => {
+  const { busy, run } = useSubmitLock();
+
+  const handleAdd = () => run(async () => {
     const res = await fetch("/api/bd-calls", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -64,7 +67,7 @@ export default function BusinessDevelopmentPage() {
       setAddOpen(false);
       setForm({ company: "", pocName: "", pocPhone: "", pocEmail: "", callDate: "", remarks: "", status: "ACTIVE" });
     }
-  };
+  });
 
   return (
     <>
@@ -183,8 +186,8 @@ export default function BusinessDevelopmentPage() {
               {BD_STATUSES.map((s) => <option key={s} value={s}>{statusLabel[s]}</option>)}
             </select>
             <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setAddOpen(false)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleAdd} disabled={!form.company || !form.pocName || !form.callDate}>Save Call</button>
+              <button className="btn-outline hover-text" type="button" onClick={() => setAddOpen(false)} disabled={busy}>Cancel</button>
+              <button className="btn-primary" type="button" onClick={handleAdd} disabled={busy || !form.company || !form.pocName || !form.callDate}>{busy ? "Saving…" : "Save Call"}</button>
             </div>
           </div>
         </div>

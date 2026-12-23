@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSubmitLock } from "../../../lib/use-submit-lock";
 import "./photographers.css";
 
 type GrantedEvent = {
@@ -120,7 +121,9 @@ export default function PhotographersPage() {
      photographer handed out. That is a side effect on people outside the ERP, so the
      count comes back from the server and is reported rather than left to be noticed. */
   const [actionNotice, setActionNotice] = useState("");
-  const [busy, setBusy] = useState(false);
+  /* Ref-backed: a disabled attribute only takes effect on the next render, so two clicks
+     inside one frame both used to fire. */
+  const { busy, run } = useSubmitLock();
 
   const load = async (includeInactive: boolean) => {
     const res = await fetch(`/api/photographers${includeInactive ? "?includeInactive=1" : ""}`);
@@ -181,16 +184,14 @@ export default function PhotographersPage() {
     setActionError("");
   };
 
-  const handleCreate = async () => {
+  const handleCreate = () => run(async () => {
     setActionError("");
     setActionNotice("");
-    setBusy(true);
     const res = await fetch("/api/photographers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(addForm)
     });
-    setBusy(false);
     if (!res.ok) {
       setActionError(await readError(res, "Could not create this account."));
       return;
@@ -200,19 +201,17 @@ export default function PhotographersPage() {
     setCredentials({ name: addForm.name, email: addForm.email.trim().toLowerCase(), password: addForm.password });
     setAddForm({ name: "", email: "", password: "" });
     await load(showInactive);
-  };
+  });
 
-  const handleGrant = async (eventId: string) => {
+  const handleGrant = (eventId: string) => run(async () => {
     if (!grantFor) return;
     setActionError("");
     setActionNotice("");
-    setBusy(true);
     const res = await fetch(`/api/photographers/${grantFor.id}/events`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ eventId })
     });
-    setBusy(false);
     if (!res.ok) {
       setActionError(await readError(res, "Could not give access to this event."));
       return;
@@ -220,18 +219,16 @@ export default function PhotographersPage() {
     setGrantFor(null);
     setEventQuery("");
     await load(showInactive);
-  };
+  });
 
-  const handleRevoke = async () => {
+  const handleRevoke = () => run(async () => {
     if (!revokeTarget) return;
     setActionError("");
     setActionNotice("");
-    setBusy(true);
     const res = await fetch(
       `/api/photographers/${revokeTarget.photographer.id}/events/${revokeTarget.event.eventId}`,
       { method: "DELETE" }
     );
-    setBusy(false);
     if (!res.ok) {
       setActionError(await readError(res, "Could not remove this access."));
       return;
@@ -239,20 +236,18 @@ export default function PhotographersPage() {
     setActionNotice(await revokedLinkNotice(res));
     setRevokeTarget(null);
     await load(showInactive);
-  };
+  });
 
-  const handleStatus = async () => {
+  const handleStatus = () => run(async () => {
     if (!statusTarget) return;
     const next = statusTarget.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
     setActionError("");
     setActionNotice("");
-    setBusy(true);
     const res = await fetch(`/api/photographers/${statusTarget.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: next })
     });
-    setBusy(false);
     if (!res.ok) {
       setActionError(await readError(res, "Could not change this account."));
       return;
@@ -260,26 +255,24 @@ export default function PhotographersPage() {
     setActionNotice(await revokedLinkNotice(res));
     setStatusTarget(null);
     await load(showInactive);
-  };
+  });
 
-  const handleResetPassword = async () => {
+  const handleResetPassword = () => run(async () => {
     if (!pwFor) return;
     setActionError("");
     setActionNotice("");
-    setBusy(true);
     const res = await fetch(`/api/photographers/${pwFor.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password: newPassword })
     });
-    setBusy(false);
     if (!res.ok) {
       setActionError(await readError(res, "Could not reset the password."));
       return;
     }
     setIssuedPassword({ name: pwFor.name, email: pwFor.email, password: newPassword });
     setNewPassword("");
-  };
+  });
 
   const loginUrl = typeof window === "undefined" ? "/tpp-login" : `${window.location.origin}/tpp-login`;
 

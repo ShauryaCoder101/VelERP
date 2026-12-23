@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { useSubmitLock } from "../../../../../lib/use-submit-lock";
 
 type UserRef = { id: string; name: string };
 type Lead = {
@@ -28,6 +29,8 @@ export default function LeadDetailPage() {
   const [reassignTo, setReassignTo] = useState("");
   const [addressEdit, setAddressEdit] = useState("");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const { busy: converting, run: runConvert } = useSubmitLock();
 
   useEffect(() => {
     Promise.all([
@@ -42,33 +45,40 @@ export default function LeadDetailPage() {
   }, [id]);
 
   const saveLead = async (data: Record<string, unknown>) => {
+    /* The disabled attribute lands a render too late, so the in-flight check is a ref. */
+    if (savingRef.current) return false;
+    savingRef.current = true;
     setSaving(true);
-    const res = await fetch(`/api/sales/leads/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data)
-    });
-    if (res.ok) {
-      setLead(await res.json());
-    } else {
-      const msg = await res.text();
-      alert(msg || "Failed to update lead");
+    try {
+      const res = await fetch(`/api/sales/leads/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data)
+      });
+      if (res.ok) {
+        setLead(await res.json());
+      } else {
+        const msg = await res.text();
+        alert(msg || "Failed to update lead");
+      }
+      /* Callers close their editor only on success — a rejected save used to look identical
+         to a successful one. */
+      return res.ok;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    setSaving(false);
-    /* Callers close their editor only on success — a rejected save used to look identical
-       to a successful one. */
-    return res.ok;
   };
 
-  const handleConvert = async () => {
-    setSaving(true);
+  /* Converting takes a few seconds and creates a deal: a second click would create a
+     second one, so the guard has to hold before the next render. */
+  const handleConvert = () => runConvert(async () => {
     const res = await fetch(`/api/sales/leads/${id}/convert`, { method: "POST" });
     if (res.ok) {
       const deal = await res.json();
       router.push(`/sales/deals/${deal.id}`);
     }
-    setSaving(false);
-  };
+  });
 
   const handleCloseLost = async () => {
     await saveLead({ status: "UNQUALIFIED" });
@@ -110,10 +120,10 @@ export default function LeadDetailPage() {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {!isConverted && !isLost && (
               <>
-                <button className="btn-primary" type="button" onClick={handleConvert} disabled={saving}>
-                  Push to Deal →
+                <button className="btn-primary" type="button" onClick={handleConvert} disabled={saving || converting}>
+                  {converting ? "Pushing…" : "Push to Deal →"}
                 </button>
-                <button className="btn-outline hover-text" type="button" onClick={handleCloseLost} disabled={saving} style={{ borderColor: "var(--red)", color: "var(--red)" }}>
+                <button className="btn-outline hover-text" type="button" onClick={handleCloseLost} disabled={saving || converting} style={{ borderColor: "var(--red)", color: "var(--red)" }}>
                   Close Lost
                 </button>
               </>
