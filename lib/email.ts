@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { dateOf, type TaskStatus } from "./tasks";
 
 let transporter: nodemailer.Transporter | null = null;
 
@@ -94,49 +95,142 @@ export async function sendReminderEmail(to: string, subject: string, heading: st
   }
 }
 
-/* Sent the moment a task is assigned, so it does not wait for the next daily
-   digest. Like the reminders, it never throws — a task must still be created if
-   the mail server is having a bad day. */
-export async function sendTaskAssignedEmail(opts: {
-  to: string;
-  assigneeName: string;
-  assignerName: string;
+/* ── The daily task list ──────────────────────────────────── */
+
+/** A subject line with a newline in it lets a typed title add mail headers of its own. */
+const oneLine = (value: string) => value.replace(/[\r\n]+/g, " ").trim();
+
+const taskLink = (accountant: boolean) => {
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  if (!appUrl) return undefined;
+  return `Your list: ${appUrl}${accountant ? "/accountant" : ""}/tasks?mine=1`;
+};
+
+const dueText = (due: string | null) =>
+  due ? `deadline ${dateOf(due).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short" })}` : null;
+
+const taskMeta = (parts: (string | null)[]) => parts.filter(Boolean).map((p) => escapeHtml(p!)).join(" · ");
+
+export type DigestTask = {
   title: string;
-  notes?: string | null;
-  dueDate?: Date | null;
+  eventName: string;
+  due: string | null;
+  /** The people on it other than the reader. */
+  others: string[];
+  note: string | null;
+  status: TaskStatus;
+};
+
+/* Sent when tasks are added for somebody, so they do not wait for 1 pm. Like the
+   reminders, it never throws — the task must still be saved if the mail server is
+   having a bad day. */
+export async function sendTasksAddedEmail(opts: {
+  to: string;
+  name: string;
+  addedBy: string;
+  accountant: boolean;
+  tasks: { title: string; eventName: string; due: string | null; note: string | null }[];
 }) {
   const t = getTransporter();
   if (!t) {
-    console.warn(`SMTP not configured — would notify ${opts.to} of task "${opts.title}"`);
+    console.warn(`SMTP not configured — would tell ${opts.to} of ${opts.tasks.length} new task(s)`);
     return false;
   }
 
-  const due = opts.dueDate
-    ? opts.dueDate.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
-    : null;
-
-  const rows = [
-    reminderRow(opts.title, `Assigned by ${opts.assignerName}${due ? ` · due ${due}` : ""}`)
-  ];
-  if (opts.notes) rows.push(reminderRow("Notes", opts.notes));
-
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const count = opts.tasks.length;
+  const rows = opts.tasks.map((task) =>
+    reminderRow(escapeHtml(task.title), taskMeta([task.eventName, dueText(task.due), task.note]))
+  );
 
   try {
     await t.sendMail({
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
       to: opts.to,
-      subject: `New task: ${opts.title}`,
+      subject: oneLine(count === 1 ? "A task has been added for you" : `${count} tasks have been added for you`),
       html: shell(
-        "A task has been assigned to you",
-        `${opts.assigneeName}, ${opts.assignerName} has assigned you the following.`,
+        count === 1 ? "A new task for you" : "New tasks for you",
+        `${escapeHtml(opts.name)}, ${escapeHtml(opts.addedBy)} added ${count === 1 ? "this" : "these"} for you.`,
         rows,
-        appUrl ? `See it in the ERP: ${appUrl}` : undefined
+        taskLink(opts.accountant)
       )
     });
     return true;
   } catch (error: any) {
     console.error(`task email to ${opts.to} failed: ${error?.message ?? error}`);
+    return false;
+  }
+}
+
+const sectionRow = (label: string) => `
+  <tr>
+    <td style="padding:18px 0 4px">
+      <span style="font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#9a9aa3">${label}</span>
+    </td>
+  </tr>
+`;
+
+/** The 1 pm list: what is still open, in the order it needs looking at. */
+export async function sendTaskDigestEmail(opts: {
+  to: string;
+  name: string;
+  accountant: boolean;
+  day: string;
+  tasks: DigestTask[];
+}) {
+  const t = getTransporter();
+  if (!t) {
+    console.warn(`SMTP not configured — would send ${opts.to} a list of ${opts.tasks.length} task(s)`);
+    return false;
+  }
+
+  const overdue = opts.tasks.filter((task) => task.due && task.due < opts.day);
+  const rest = opts.tasks.filter((task) => !overdue.includes(task));
+  const sections: [string, DigestTask[]][] = [
+    ["Past the deadline", overdue],
+    ["TBD", rest.filter((task) => task.status === "TBD")],
+    ["Waiting on the client", rest.filter((task) => task.status === "WAITING_CLIENT")],
+    ["Other reason", rest.filter((task) => task.status === "OTHER")]
+  ];
+
+  const rows: string[] = [];
+  for (const [label, tasks] of sections) {
+    if (tasks.length === 0) continue;
+    rows.push(sectionRow(label));
+    for (const task of tasks) {
+      rows.push(
+        reminderRow(
+          escapeHtml(task.title),
+          taskMeta([
+            task.eventName,
+            dueText(task.due),
+            task.others.length ? `with ${task.others.join(", ")}` : null,
+            task.note
+          ])
+        )
+      );
+    }
+  }
+
+  const count = opts.tasks.length;
+  const late = overdue.length
+    ? `, ${overdue.length === 1 ? "1 past its deadline" : `${overdue.length} past their deadline`}`
+    : "";
+  const date = dateOf(opts.day);
+  const heading = `Your tasks for ${date.toLocaleDateString("en-IN", {
+    timeZone: "UTC",
+    weekday: "long"
+  })} ${date.toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "long" })}`;
+
+  try {
+    await t.sendMail({
+      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+      to: opts.to,
+      subject: oneLine(`${count} open task${count === 1 ? "" : "s"}${late}`),
+      html: shell(heading, `${escapeHtml(opts.name)}, this is where your tasks stand.`, rows, taskLink(opts.accountant))
+    });
+    return true;
+  } catch (error: any) {
+    console.error(`task digest to ${opts.to} failed: ${error?.message ?? error}`);
     return false;
   }
 }

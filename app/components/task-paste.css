@@ -1,0 +1,121 @@
+/* Styles owned by TaskPasteDialog.tsx. The shell is .modal-overlay/.modal-card
+   from globals.css; this widens the card for the checking table and turns each
+   row into a card on a phone, because seven fields will not sit in 375px. */
+
+.tpd { gap: 12px; }
+
+.tpd-wide { max-width: 1100px; }
+
+.tpd-drop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 28px 20px;
+  text-align: center;
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--r-lg);
+  background: var(--gray-50);
+  cursor: text;
+}
+
+.tpd-drop:focus-visible { outline: none; border-color: var(--ink); box-shadow: var(--ring); }
+
+.tpd-drop-line { font-size: 14px; color: var(--ink); }
+
+.tpd-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tpd-count { font-size: 13px; color: var(--ink); }
+
+.tpd-links { display: flex; gap: 12px; }
+
+.tpd-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  border-top: 1px solid var(--rule);
+}
+
+.tpd-row {
+  display: grid;
+  grid-template-columns: 76px minmax(130px, 1fr) minmax(180px, 2fr) minmax(130px, 1fr) 140px 150px minmax(140px, 1.5fr);
+  gap: 8px;
+  align-items: start;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.tpd-row-bad { background: var(--red-wash); }
+
+.tpd-cell { min-width: 0; }
+
+.tpd-tick-text { font-size: 12.5px; color: var(--ink-soft); }
+
+/* The line under a row: what is wrong with it, or why it is not ticked. */
+.tpd-say {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.tpd-row-bad .tpd-say { color: var(--red-deep); }
+
+.tpd-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+@media (max-width: 860px) {
+  .tpd-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 12px 2px;
+  }
+
+  /* Each field says what it is, since the headings are gone. */
+  .tpd-cell::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--ink-faint);
+  }
+
+  .tpd-tick::before { display: none; }
+}
+
+@media (max-width: 420px) {
+  .modal-overlay:has(.tpd) { padding: 10px; }
+  .tpd { padding: 16px; }
+}
+
+/* Inside the rows, so it moves with them when the table is wider than the window. */
+.tpd-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule-strong);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--ink-faint);
+}
+
+@media (max-width: 860px) {
+  .tpd-head { display: none; }
+}

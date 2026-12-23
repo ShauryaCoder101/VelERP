@@ -17,6 +17,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Operations",
     links: [
       { label: "My Dashboard", href: "/", minLevel: 4, icon: "dashboard" },
+      { label: "Tasks", href: "/tasks", minLevel: 4, icon: "tasks" },
       { label: "Events", href: "/events", minLevel: 3, icon: "events" },
       { label: "Vendor Management", href: "/vendor-management", minLevel: 3, icon: "vendors" },
       { label: "Artist Onboarding", href: "/artist-onboarding", minLevel: 3, icon: "artists" },

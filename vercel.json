@@ -1,10 +1,22 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["bom1"],
+  "schedules": {
+    "task-digest": {
+      "schedule": "0 13 * * *",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/cron/task-digest",
+      "requestMethod": "GET"
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/reminders",
       "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron/task-digest",
+      "schedule": "0 8 * * *"
     }
   ]
 }

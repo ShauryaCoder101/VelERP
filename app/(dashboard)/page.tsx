@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import MyTasksPanel from "../components/MyTasksPanel";
 
 type UpcomingDeal = {
   id: string;
@@ -171,6 +172,8 @@ export default function DashboardPage() {
           </div>
         ))}
       </section>
+
+      <MyTasksPanel />
 
       <section className="grid-two">
         <div className="panel">

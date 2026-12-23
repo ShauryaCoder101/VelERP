@@ -1,3 +1,5 @@
+import MyTasksPanel from "../components/MyTasksPanel";
+
 const cards = ["Total Claims", "Pending Claims", "Active Vendors", "Upcoming Payouts"];
 
 export default function AccountantDashboardPage() {
@@ -22,6 +24,8 @@ export default function AccountantDashboardPage() {
           </div>
         ))}
       </section>
+
+      <MyTasksPanel base="/accountant" />
 
       <section className="grid-two">
         <div className="panel">

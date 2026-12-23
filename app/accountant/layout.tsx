@@ -14,6 +14,7 @@ const ACCOUNTANT_NAV: NavGroup[] = [
     label: "Operations",
     links: [
       { label: "Dashboard", href: "/accountant", minLevel: 3, icon: "dashboard" },
+      { label: "Tasks", href: "/accountant/tasks", minLevel: 3, icon: "tasks" },
       { label: "Events", href: "/accountant/events", minLevel: 3, icon: "events" },
       { label: "Vendor Management", href: "/accountant/vendor-management", minLevel: 3, icon: "vendors" }
     ]

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { getRoleLevel, normalizeRole } from "../../../lib/rbac";
+import { normalizeRole } from "../../../lib/rbac";
+import { newClientId } from "../../../lib/client-id";
 import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 type TeamMember = {
@@ -28,6 +29,9 @@ export default function TeamPage() {
   const [taskTitle, setTaskTitle] = useState("");
   const [taskNotes, setTaskNotes] = useState("");
   const [taskDue, setTaskDue] = useState("");
+  /* One id per dialog, so a retry after an error cannot add the task twice. */
+  const [taskId, setTaskId] = useState("");
+  const [taskError, setTaskError] = useState("");
 
   useEffect(() => {
     const loadTeam = async () => {
@@ -62,33 +66,46 @@ export default function TeamPage() {
     loadSession();
   }, []);
 
-  const currentUserLevel = useMemo(() => {
-    if (!sessionUser) return 4;
-    return getRoleLevel(sessionUser.role as any);
-  }, [sessionUser]);
   const assignTarget = useMemo(
     () => members.find((member) => member.id === assignMemberId) ?? null,
     [assignMemberId, members]
   );
 
-  const canAssignTo = (targetRole: string) => currentUserLevel < getRoleLevel(targetRole as any);
+  const openAssign = (memberId: string) => {
+    setAssignMemberId(memberId);
+    setTaskId(newClientId());
+    setTaskTitle("");
+    setTaskNotes("");
+    setTaskDue("");
+    setTaskError("");
+  };
 
   const { busy, run } = useSubmitLock();
 
   const handleAssign = () => run(async () => {
     if (!assignTarget) return;
+    if (taskTitle.trim() === "") {
+      setTaskError("Add a task.");
+      return;
+    }
+    setTaskError("");
     const res = await fetch("/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        assignedTo: assignTarget.id,
-        title: taskTitle,
-        notes: taskNotes,
-        dueDate: taskDue
+        tasks: [
+          {
+            id: taskId,
+            title: taskTitle.trim(),
+            assigneeIds: [assignTarget.id],
+            note: taskNotes.trim() || null,
+            due: taskDue || null
+          }
+        ]
       })
     });
     if (!res.ok) {
-      alert((await res.text()) || "Failed to assign task");
+      setTaskError((await res.text()) || "Could not assign the task.");
       return;
     }
     setAssignMemberId(null);
@@ -149,11 +166,11 @@ export default function TeamPage() {
                       </span>
                     </td>
                     <td>
-                      {canAssignTo(member.role) && member.status === "Active" ? (
+                      {member.status === "Active" ? (
                         <button
                           className="btn-outline hover-text"
                           type="button"
-                          onClick={() => setAssignMemberId(member.id)}
+                          onClick={() => openAssign(member.id)}
                         >
                           Assign Task
                         </button>
@@ -207,6 +224,11 @@ export default function TeamPage() {
               value={taskDue}
               onChange={(event) => setTaskDue(event.target.value)}
             />
+            {taskError ? (
+              <p className="auth-error" role="alert">
+                {taskError}
+              </p>
+            ) : null}
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setAssignMemberId(null)} disabled={busy}>
                 Cancel

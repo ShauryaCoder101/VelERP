@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db";
 import type { Prisma } from "@prisma/client";
 import { getRequestUser, requireMinLevel } from "../../../../lib/rbac-server";
 import { createNotification } from "../../../../lib/notifications";
+import { eventTitle } from "../../../../lib/tasks";
 
 /* Uploads are deliberately NOT here. One event can hold tens of thousands of
    them, and this payload is read on every open of the event page and by the
@@ -77,6 +78,8 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     await tx.expenseClaim.deleteMany({ where: { eventId: id } });
     await tx.eventVendorFinance.deleteMany({ where: { eventId: id } });
     await tx.eventSanction.deleteMany({ where: { eventId: id } });
+    /* The tasks outlive the event, so they keep its name instead of turning Internal. */
+    await tx.task.updateMany({ where: { eventId: id }, data: { eventId: null, eventLabel: eventTitle(event) } });
     await tx.event.delete({ where: { id } });
   });
 

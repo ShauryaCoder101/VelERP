@@ -61,6 +61,10 @@ model User {
   onboardedArtists Artist[]  @relation("ArtistOnboardedBy")
   assignedTasks    Task[]    @relation("TaskAssignedBy")
   receivedTasks    Task[]    @relation("TaskAssignedTo")
+  deletedTasks     Task[]    @relation("TaskDeletedBy")
+  taskAssignments  TaskAssignee[]
+  taskUpdates      TaskUpdate[] @relation("TaskUpdateBy")
+  taskDigests      TaskDigest[]
   ratings          Rating[]
   sessions         Session[]
   expenseClaims    ExpenseClaim[]
@@ -132,6 +136,7 @@ model Event {
   artifacts          EventArtifact[]
   artifactShares     ArtifactShare[]
   driveImports       DriveImport[]
+  tasks              Task[]
 }
 
 model Vendor {
@@ -505,17 +510,103 @@ model MediaDeletion {
   @@index([eventId, deletedAt])
 }
 
-model Task {
-  id         String   @id @default(uuid())
-  title      String
-  notes      String?
-  dueDate    DateTime?
-  assignedBy String
-  assignedTo String
-  createdAt  DateTime @default(now())
+/// OTHER always carries a note, and comes back on reappearOn or not at all.
+enum TaskStatus {
+  TBD
+  WAITING_CLIENT
+  COMPLETED
+  OTHER
+}
 
-  assignedByUser User @relation("TaskAssignedBy", fields: [assignedBy], references: [id])
-  assignedToUser User @relation("TaskAssignedTo", fields: [assignedTo], references: [id])
+/// One line of the daily task list. Nothing is copied from day to day: which days a task is
+/// on the list for is worked out from startDate and its updates (lib/tasks.ts).
+model Task {
+  id          String     @id @default(uuid())
+  /// The short number people say or type: "#42".
+  number      Int        @unique @default(autoincrement())
+  title       String
+  dueDate     DateTime?
+  /// No event and no label means Internal.
+  eventId     String?
+  /// A client or project with no event card yet, or the name of an event since deleted.
+  eventLabel  String?
+  /// First day on the list. Every DATE here is a calendar day in India.
+  startDate   DateTime   @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @db.Date
+  /// status, notes and reappearOn repeat the newest TaskUpdate, for queries that only need now.
+  status      TaskStatus @default(TBD)
+  notes       String?
+  reappearOn  DateTime?  @db.Date
+  /// The day it left the list: COMPLETED, or OTHER with no reappearOn. Null while it is open.
+  closedOn    DateTime?  @db.Date
+  assignedBy  String
+  /// Unused since a task can have several people (TaskAssignee). Kept so that rolling the
+  /// site back to the previous build still works.
+  assignedTo  String?
+  createdAt   DateTime   @default(now())
+  /// Deleting hides the row, so a task deleted by mistake can be recovered.
+  deletedAt   DateTime?
+  deletedById String?
+
+  event          Event?         @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  assignedByUser User           @relation("TaskAssignedBy", fields: [assignedBy], references: [id])
+  assignedToUser User?          @relation("TaskAssignedTo", fields: [assignedTo], references: [id], onDelete: Restrict)
+  deletedBy      User?          @relation("TaskDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  assignees      TaskAssignee[]
+  updates        TaskUpdate[]
+
+  @@index([deletedAt, closedOn])
+  @@index([eventId])
+}
+
+model TaskAssignee {
+  taskId   String
+  userId   String
+  /// The order the names were picked in.
+  position Int    @default(0)
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([taskId, userId])
+  @@index([userId])
+}
+
+/// The history of a task. A row either sets the state (status, note, reappearOn) or, with a
+/// null status, records an edit in `change`.
+model TaskUpdate {
+  id         String      @id @default(uuid())
+  taskId     String
+  day        DateTime    @db.Date
+  status     TaskStatus?
+  note       String?
+  reappearOn DateTime?   @db.Date
+  change     String?
+  byId       String?
+  createdAt  DateTime    @default(now())
+
+  task Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  by   User? @relation("TaskUpdateBy", fields: [byId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+}
+
+enum TaskDigestStatus {
+  SENDING
+  SENT
+  FAILED
+}
+
+/// One row per person per day for the 1 pm email, so a second run sends nobody a second copy.
+model TaskDigest {
+  day       DateTime         @db.Date
+  userId    String
+  status    TaskDigestStatus @default(SENDING)
+  taskCount Int
+  claimedAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([day, userId])
 }
 
 enum BdStatus {
