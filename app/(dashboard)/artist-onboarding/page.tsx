@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { currentUser } from "../../../lib/auth";
+import DirectoryToolbar, { NoMatches, useDirectory } from "../../components/DirectoryToolbar";
+import { ARTIST_KINDS, linkText, type DirectoryEntry } from "../../../lib/directory-search";
 import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 type RatingEntry = {
@@ -27,7 +28,7 @@ type Artist = {
   ratings: RatingEntry[];
 };
 
-const createArtist = (): Artist => ({
+const createArtist = (userName: string): Artist => ({
   id: "",
   name: "",
   phone: "",
@@ -38,12 +39,30 @@ const createArtist = (): Artist => ({
   currentEvent: "",
   lastEvent: "",
   onboardedAt: new Date().toLocaleString(),
-  onboardedBy: currentUser.name,
+  onboardedBy: userName,
   ratings: []
+});
+
+const toEntry = (artist: Artist): DirectoryEntry => ({
+  id: artist.id,
+  name: artist.name,
+  location: artist.location,
+  kind: artist.category,
+  status: artist.status,
+  addedBy: artist.onboardedBy,
+  rating: artist.ratings.length
+    ? artist.ratings.reduce((sum, entry) => sum + entry.rating, 0) / artist.ratings.length
+    : null,
+  text: [linkText(artist.socialLink), artist.currentEvent, artist.lastEvent],
+  phone: artist.phone
 });
 
 export default function ArtistOnboardingPage() {
   const [artists, setArtists] = useState<Artist[]>([]);
+  const [loading, setLoading] = useState(true);
+  /* Who is signed in. This page used to credit every artist and rating to one fixed name. */
+  const [userName, setUserName] = useState("");
+  const directory = useDirectory(artists, toEntry, ARTIST_KINDS);
   const [ratingArtistId, setRatingArtistId] = useState<string | null>(null);
   const [historyArtistId, setHistoryArtistId] = useState<string | null>(null);
   const [ratingValue, setRatingValue] = useState("5");
@@ -51,12 +70,19 @@ export default function ArtistOnboardingPage() {
   const [deleteArtistId, setDeleteArtistId] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isAddOpen, setIsAddOpen] = useState(false);
-  const [newArtist, setNewArtist] = useState<Artist>(createArtist());
+  const [newArtist, setNewArtist] = useState<Artist>(createArtist(""));
+
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((u) => u && setUserName(u.name))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const loadArtists = async () => {
       const response = await fetch("/api/artists");
-      if (!response.ok) return;
+      if (!response.ok) { setLoading(false); return; }
       const data = await response.json();
       const mapped = data.map((artist: any) => ({
         id: artist.id,
@@ -79,8 +105,9 @@ export default function ArtistOnboardingPage() {
         }))
       }));
       setArtists(mapped);
+      setLoading(false);
     };
-    loadArtists();
+    loadArtists().catch(() => setLoading(false));
   }, []);
 
   const ratingTarget = useMemo(
@@ -106,7 +133,7 @@ export default function ArtistOnboardingPage() {
 
   const handleAddArtist = () => {
     setIsAddOpen(true);
-    setNewArtist(createArtist());
+    setNewArtist(createArtist(userName));
   };
 
   const { busy: creating, run: runCreate } = useSubmitLock();
@@ -141,11 +168,13 @@ export default function ArtistOnboardingPage() {
         currentEvent: created.currentEvent ?? "",
         lastEvent: created.lastEvent ?? "",
         onboardedAt: new Date(created.onboardedAt).toLocaleString(),
-        onboardedBy: currentUser.name,
+        onboardedBy: created.onboardedByUser?.name ?? userName,
         ratings: []
       },
       ...prev
     ]);
+    /* Otherwise a filter that is still on could hide the artist just added. */
+    directory.reset();
     setIsAddOpen(false);
   });
 
@@ -174,7 +203,7 @@ export default function ArtistOnboardingPage() {
                   id: entry.id,
                   rating: entry.rating,
                   remarks: entry.remarks ?? "",
-                  by: currentUser.name,
+                  by: userName,
                   date: new Date(entry.createdAt).toLocaleString()
                 },
                 ...artist.ratings
@@ -190,13 +219,13 @@ export default function ArtistOnboardingPage() {
 
   useEffect(() => {
     const loadHistory = async () => {
-      if (!historyTarget) return;
-      const response = await fetch(`/api/artists/${historyTarget.id}/ratings`);
+      if (!historyArtistId) return;
+      const response = await fetch(`/api/artists/${historyArtistId}/ratings`);
       if (!response.ok) return;
       const data = await response.json();
       setArtists((prev) =>
         prev.map((artist) =>
-          artist.id === historyTarget.id
+          artist.id === historyArtistId
             ? {
                 ...artist,
                 ratings: data.map((entry: any) => ({
@@ -212,7 +241,8 @@ export default function ArtistOnboardingPage() {
       );
     };
     loadHistory();
-  }, [historyTarget]);
+    /* The id, not the artist: loading ratings replaces the artist, which would load them again, forever. */
+  }, [historyArtistId]);
 
   return (
     <>
@@ -227,7 +257,7 @@ export default function ArtistOnboardingPage() {
         <div className="panel-header claims-header">
           <div>
             <h2>Artists</h2>
-            <p className="muted">Onboarded by: {currentUser.name}</p>
+            {userName && <p className="muted">Logged in as: {userName}</p>}
           </div>
           <div className="claims-actions">
             <button className="btn-outline hover-text" type="button" onClick={handleAddArtist}>
@@ -235,6 +265,12 @@ export default function ArtistOnboardingPage() {
             </button>
           </div>
         </div>
+        <DirectoryToolbar
+          directory={directory}
+          noun="artists"
+          kindLabel="Category"
+          placeholder="Search by name, phone, location or category"
+        />
         <div className="panel-body">
           <div className="table-wrap">
             <table className="vendor-table">
@@ -254,14 +290,26 @@ export default function ArtistOnboardingPage() {
                 </tr>
               </thead>
               <tbody>
-                {artists.length === 0 ? (
+                {loading ? (
                   <tr>
-                    <td colSpan={10}>
+                    <td colSpan={11}>
+                      <div className="empty-state">Loading artists…</div>
+                    </td>
+                  </tr>
+                ) : artists.length === 0 ? (
+                  <tr>
+                    <td colSpan={11}>
                       <div className="empty-state">No onboarded artists yet.</div>
                     </td>
                   </tr>
+                ) : directory.shown.length === 0 ? (
+                  <tr>
+                    <td colSpan={11}>
+                      <NoMatches noun="artists" onClear={directory.clear} />
+                    </td>
+                  </tr>
                 ) : (
-                  artists.map((artist, index) => (
+                  directory.shown.map((artist, index) => (
                     <tr key={artist.id}>
                       <td>{index + 1}</td>
                       <td>{artist.name || "—"}</td>

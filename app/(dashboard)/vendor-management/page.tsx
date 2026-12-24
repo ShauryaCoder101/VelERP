@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import DirectoryToolbar, { NoMatches, useDirectory } from "../../components/DirectoryToolbar";
+import { VENDOR_KINDS, type DirectoryEntry } from "../../../lib/directory-search";
 import { useSubmitLock } from "../../../lib/use-submit-lock";
 
 type RatingEntry = {
@@ -49,8 +51,23 @@ const createVendor = (userName: string): Vendor => ({
   ratings: []
 });
 
+const toEntry = (vendor: Vendor): DirectoryEntry => ({
+  id: vendor.id,
+  name: vendor.companyName,
+  location: vendor.location,
+  kind: vendor.work,
+  status: vendor.status,
+  addedBy: vendor.onboardedBy,
+  rating: vendor.ratings.length
+    ? vendor.ratings.reduce((sum, entry) => sum + entry.rating, 0) / vendor.ratings.length
+    : null,
+  text: [vendor.pocName, vendor.email, vendor.gstin, vendor.panCard, vendor.currentEvent],
+  phone: vendor.phone
+});
+
 export default function VendorManagementPage() {
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  const directory = useDirectory(vendors, toEntry, VENDOR_KINDS);
   const [loading, setLoading] = useState(true);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [ratingVendorId, setRatingVendorId] = useState<string | null>(null);
@@ -105,7 +122,7 @@ export default function VendorManagementPage() {
       setVendors(mapped);
       setLoading(false);
     };
-    loadVendors();
+    loadVendors().catch(() => setLoading(false));
   }, []);
 
   const handleAddVendor = () => {
@@ -185,13 +202,13 @@ export default function VendorManagementPage() {
 
   useEffect(() => {
     const loadHistory = async () => {
-      if (!historyTarget) return;
-      const response = await fetch(`/api/vendors/${historyTarget.id}/ratings`);
+      if (!historyVendorId) return;
+      const response = await fetch(`/api/vendors/${historyVendorId}/ratings`);
       if (!response.ok) return;
       const data = await response.json();
       setVendors((prev) =>
         prev.map((vendor) =>
-          vendor.id === historyTarget.id
+          vendor.id === historyVendorId
             ? {
                 ...vendor,
                 ratings: data.map((entry: any) => ({
@@ -207,7 +224,8 @@ export default function VendorManagementPage() {
       );
     };
     loadHistory();
-  }, [historyTarget]);
+    /* The id, not the vendor: loading ratings replaces the vendor, which would load them again, forever. */
+  }, [historyVendorId]);
 
   const handleCreateVendor = () => runCreate(async () => {
     const response = await fetch("/api/vendors", {
@@ -248,6 +266,8 @@ export default function VendorManagementPage() {
       },
       ...prev
     ]);
+    /* Otherwise a filter that is still on could hide the vendor just added. */
+    directory.reset();
     setIsAddOpen(false);
   });
 
@@ -339,6 +359,12 @@ export default function VendorManagementPage() {
             </button>
           </div>
         </div>
+        <DirectoryToolbar
+          directory={directory}
+          noun="vendors"
+          kindLabel="Type of work"
+          placeholder="Search by name, contact, phone, location or work"
+        />
         <div className="panel-body">
           <div className="table-wrap">
             <table className="vendor-table">
@@ -368,8 +394,14 @@ export default function VendorManagementPage() {
                       <div className="empty-state">No onboarded vendors yet.</div>
                     </td>
                   </tr>
+                ) : directory.shown.length === 0 ? (
+                  <tr>
+                    <td colSpan={13}>
+                      <NoMatches noun="vendors" onClear={directory.clear} />
+                    </td>
+                  </tr>
                 ) : (
-                  vendors.map((vendor, index) => (
+                  directory.shown.map((vendor, index) => (
                     <tr key={vendor.id}>
                       <td>{index + 1}</td>
                       <td>{vendor.companyName || "—"}</td>
