@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     const [totalEvents, activeVendors, pendingClaims, teamMembers] = await Promise.all([
       prisma.event.count(),
       prisma.vendor.count({ where: { status: "ACTIVE" } }),
-      prisma.expenseClaim.count({ where: { status: "INACTIVE" } }),
+      prisma.expenseClaim.count({ where: { status: "INACTIVE", deletedAt: null } }),
       prisma.user.count({ where: { status: "ACTIVE" } })
     ]);
 

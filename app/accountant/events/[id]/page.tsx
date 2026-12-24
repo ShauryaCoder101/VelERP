@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { claimStatusLabel, claimsTotal, countedClaims } from "../../../../lib/claims";
+import "../../../components/claims.css";
 
 type FinanceRow = {
   id: string;
@@ -329,7 +331,9 @@ export default function AccountantEventDetailPage() {
   const totalAdvance = allEventVendors.reduce((s, v) => s + v.advancePaid, 0);
   const totalPaidAll = allEventVendors.reduce((s, v) => s + v.totalPaid, 0);
   const totalBalance = totalQuoted - totalPaidAll;
-  const totalClaims = (ev.claims ?? []).reduce((sum: number, c: any) => sum + (c.items ?? []).reduce((s: number, i: any) => s + i.amount, 0), 0);
+  /* A deleted expense stays in the table below but is nobody's money, so it is out of this total. */
+  const liveClaims = countedClaims<any>(ev.claims ?? []);
+  const totalClaims = claimsTotal(liveClaims);
 
   const totalSanctioned = sanctions.reduce((s, r) => s + r.sanctionedAmount, 0);
   // Team members not yet sanctioned (for the add dropdown)
@@ -570,7 +574,7 @@ export default function AccountantEventDetailPage() {
       <section className="panel" style={{ marginTop: 16 }}>
         <div className="panel-header claims-header">
           <h2>Expense Claims</h2>
-          <span className="muted">{(ev.claims ?? []).length} claim{(ev.claims ?? []).length !== 1 ? "s" : ""} · {cur(totalClaims)}</span>
+          <span className="muted">{liveClaims.length} claim{liveClaims.length !== 1 ? "s" : ""} · {cur(totalClaims)}</span>
         </div>
         <div className="panel-body">
           {(ev.claims ?? []).length === 0 ? (
@@ -584,22 +588,22 @@ export default function AccountantEventDetailPage() {
                 <tbody>
                   {(ev.claims ?? []).map((claim: any) => {
                     const total = (claim.items ?? []).reduce((s: number, i: any) => s + i.amount, 0);
-                    const statusLabel = claim.status === "ACTIVE" ? "Approved" : claim.status === "INACTIVE" ? "Pending" : claim.status;
+                    const statusLabel = claimStatusLabel(claim);
                     const statusClass = claim.status === "ACTIVE" ? "active" : "inactive";
                     return (
-                      <tr key={claim.id}>
+                      <tr key={claim.id} className={claim.deletedAt ? "claim-deleted" : undefined}>
                         <td>
                           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                             <span className="avatar" style={{ width: 28, height: 28, fontSize: 11 }}>{claim.user.name.charAt(0)}</span>
                             <div>
-                              <strong>{claim.user.name}</strong>
+                              <strong className="claim-strike">{claim.user.name}</strong>
                               <div className="muted">{claim.user.designation}</div>
                             </div>
                           </div>
                         </td>
                         <td><span className={`status-pill ${statusClass}`}>{statusLabel}</span></td>
                         <td>{(claim.items ?? []).length} item{(claim.items ?? []).length !== 1 ? "s" : ""}</td>
-                        <td style={{ fontWeight: 600 }}>{cur(total)}</td>
+                        <td style={{ fontWeight: 600 }}><span className="claim-strike">{cur(total)}</span></td>
                         <td className="muted">{fmt(claim.createdAt)}</td>
                       </tr>
                     );

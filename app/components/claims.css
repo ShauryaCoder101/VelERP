@@ -1,0 +1,256 @@
+/* Expense claims: the struck-through row, the history under a claim, and a person's own list. */
+
+/* A deleted expense keeps its row. The bills and the history stay readable. */
+.claim-deleted td {
+  color: var(--ink-faint);
+}
+
+.claim-deleted .claim-strike {
+  text-decoration: line-through;
+  font-weight: 400;
+}
+
+.claim-deleted-by {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
+.claim-history {
+  margin-top: 6px;
+  font-size: 12.5px;
+}
+
+.claim-history summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  width: fit-content;
+}
+
+.claim-history summary:hover {
+  color: var(--ink);
+}
+
+.claim-history ol {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--rule);
+}
+
+.claim-history-files {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* The approver's status box: wide enough to read "Approved". */
+.claim-status {
+  min-width: 124px;
+}
+
+/* ── The two views on the claims page ──────────────────────── */
+
+.claim-views {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.claim-view {
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  padding: 6px 14px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--t), color var(--t);
+}
+
+.claim-view:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.claim-view[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+/* ── A person's own list: its filters and rows ─────────────── */
+
+.claim-picks {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.claim-pick {
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  padding: 4px 10px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color var(--t), color var(--t);
+}
+
+.claim-pick:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.claim-pick[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+.claim-pick-count {
+  color: inherit;
+  opacity: 0.7;
+}
+
+.claim-tools {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.claim-search {
+  width: 100%;
+  max-width: 380px;
+}
+
+.claim-mine-table {
+  min-width: 940px;
+}
+
+.claim-mine-table td {
+  vertical-align: top;
+}
+
+.claim-date {
+  white-space: nowrap;
+}
+
+.claim-row-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.claim-row-actions button {
+  padding: 4px 11px;
+  font-size: 12.5px;
+}
+
+/* ── Editing one expense ───────────────────────────────────── */
+
+.claim-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 620px;
+}
+
+.claim-edit-item {
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  padding: 10px 12px;
+  margin: 0;
+  min-width: 0;
+}
+
+.claim-edit-item legend {
+  padding: 0 4px;
+}
+
+.claim-edit-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.claim-edit-filelist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.claim-edit-filelist li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.claim-edit-going {
+  color: var(--ink-faint);
+}
+
+/* ── The bill preview ──────────────────────────────────────── */
+
+.claim-preview {
+  max-width: 720px;
+  padding: 16px;
+}
+
+.claim-preview-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.claim-preview-bar h3 {
+  margin: 0;
+}
+
+.claim-preview-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.claim-preview-actions a,
+.claim-preview-actions button {
+  padding: 6px 14px;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.claim-preview-image {
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--gray-100);
+}
+
+@media (max-width: 640px) {
+  .claim-picks,
+  .claim-tools {
+    padding: 10px 14px;
+  }
+}
+
+.claim-edit-strike {
+  text-decoration: line-through;
+}

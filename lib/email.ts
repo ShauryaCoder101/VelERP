@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import { dateOf, type TaskStatus } from "./tasks";
+import { dateOf, isLate, type TaskStatus } from "./tasks";
 
 let transporter: nodemailer.Transporter | null = null;
 
@@ -183,7 +183,7 @@ export async function sendTaskDigestEmail(opts: {
     return false;
   }
 
-  const overdue = opts.tasks.filter((task) => task.due && task.due < opts.day);
+  const overdue = opts.tasks.filter((task) => isLate(task, opts.day));
   const rest = opts.tasks.filter((task) => !overdue.includes(task));
   const sections: [string, DigestTask[]][] = [
     ["Past the deadline", overdue],

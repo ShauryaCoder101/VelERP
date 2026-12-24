@@ -3,6 +3,7 @@ import { prisma } from "../../../../lib/db";
 import type { Prisma } from "@prisma/client";
 import { getRequestUser, requireMinLevel } from "../../../../lib/rbac-server";
 import { createNotification } from "../../../../lib/notifications";
+import { eventDeletedText } from "../../../../lib/claims";
 import { eventTitle } from "../../../../lib/tasks";
 
 /* Uploads are deliberately NOT here. One event can hold tens of thousands of
@@ -18,7 +19,7 @@ const eventInclude = {
     include: {
       user: { select: { id: true, name: true, designation: true } },
       items: true,
-      attachments: true
+      attachments: { where: { removedAt: null } }
     },
     orderBy: { createdAt: "desc" as const }
   },
@@ -73,9 +74,17 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
        link to this event's media and is meaningless once the event is gone.
        PhotographerEventAccess needs nothing: its FK cascades. */
     await tx.mediaShare.deleteMany({ where: { eventId: id } });
-    await tx.expenseItem.deleteMany({ where: { claim: { eventId: id } } });
-    await tx.expenseAttachment.deleteMany({ where: { claim: { eventId: id } } });
-    await tx.expenseClaim.deleteMany({ where: { eventId: id } });
+    /* Money that was spent does not go away with the event. The claims stay, under the name
+       written on each expense when it was filed. */
+    const claims = await tx.expenseClaim.findMany({ where: { eventId: id }, select: { id: true } });
+    await tx.expenseClaimUpdate.createMany({
+      data: claims.map((claim) => ({
+        claimId: claim.id,
+        byId: userId,
+        change: eventDeletedText(event.eventName)
+      }))
+    });
+    await tx.expenseClaim.updateMany({ where: { eventId: id }, data: { eventId: null } });
     await tx.eventVendorFinance.deleteMany({ where: { eventId: id } });
     await tx.eventSanction.deleteMany({ where: { eventId: id } });
     /* The tasks outlive the event, so they keep its name instead of turning Internal. */

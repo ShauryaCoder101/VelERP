@@ -1,38 +1,26 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import BillButtons from "../../components/BillButtons";
+import ClaimHistory from "../../components/ClaimHistory";
+import {
+  claimAmount,
+  claimProblem,
+  claimsTotal,
+  countedClaims,
+  rupees,
+  stampDay,
+  wasEdited,
+  type ClaimRecord,
+  type ClaimStatus
+} from "../../../lib/claims";
+import "../../components/claims.css";
 
 type TeamMember = {
   id: string;
   name: string;
   email: string;
   role: string;
-};
-
-type ClaimItem = {
-  id: string;
-  eventName: string;
-  location: string;
-  type: string;
-  date: string;
-  amount: number;
-};
-
-type ClaimAttachment = {
-  id: string;
-  fileUrl: string;
-  fileType: string;
-};
-
-type ExpenseClaim = {
-  id: string;
-  userId: string;
-  status: "ACTIVE" | "INACTIVE";
-  submittedAt: string;
-  claimant: { name: string; email: string; employmentStatus: "ACTIVE" | "INACTIVE" } | null;
-  items: ClaimItem[];
-  attachments: ClaimAttachment[];
 };
 
 /* One collapsible group on this page. Built from the claims themselves as well as
@@ -44,20 +32,30 @@ type ClaimantGroup = {
   departed: boolean;
 };
 
-const STATUS_OPTIONS: { value: ExpenseClaim["status"]; label: string }[] = [
+const STATUS_OPTIONS: { value: ClaimStatus; label: string }[] = [
   { value: "INACTIVE", label: "Pending" },
   { value: "ACTIVE", label: "Approved" },
 ];
 
 export default function AccountantClaimManagementPage() {
   const [members, setMembers] = useState<TeamMember[]>([]);
-  const [claims, setClaims] = useState<ExpenseClaim[]>([]);
+  const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  /* Per claim, so one refused approval does not put a message on every row. */
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const loadClaims = useCallback(async () => {
+    const response = await fetch("/api/expense-claims");
+    if (!response.ok) return;
+    setClaims(await response.json());
+    setProblems({});
+  }, []);
 
   useEffect(() => {
     const loadData = async () => {
-      const [teamRes, claimsRes] = await Promise.all([fetch("/api/team"), fetch("/api/expense-claims")]);
+      const [teamRes] = await Promise.all([fetch("/api/team"), loadClaims()]);
       if (teamRes.ok) {
         const data = await teamRes.json();
         setMembers(
@@ -71,43 +69,12 @@ export default function AccountantClaimManagementPage() {
             }))
         );
       }
-      if (claimsRes.ok) {
-        const data = await claimsRes.json();
-        setClaims(
-          data.map((claim: any) => ({
-            id: claim.id,
-            userId: claim.userId,
-            status: claim.status,
-            submittedAt: claim.submittedAt,
-            claimant: claim.user
-              ? {
-                  name: claim.user.name ?? "",
-                  email: claim.user.email ?? "",
-                  employmentStatus: claim.user.status
-                }
-              : null,
-            items: (claim.items ?? []).map((item: any) => ({
-              id: item.id,
-              eventName: item.eventName,
-              location: item.location ?? "",
-              type: item.type ?? "",
-              date: item.date,
-              amount: item.amount
-            })),
-            attachments: (claim.attachments ?? []).map((att: any) => ({
-              id: att.id,
-              fileUrl: att.fileUrl,
-              fileType: att.fileType
-            }))
-          }))
-        );
-      }
     };
     loadData();
-  }, []);
+  }, [loadClaims]);
 
   const claimsByUser = useMemo(() => {
-    const map = new Map<string, ExpenseClaim[]>();
+    const map = new Map<string, ClaimRecord[]>();
     claims.forEach((claim) => {
       const list = map.get(claim.userId) ?? [];
       list.push(claim);
@@ -133,22 +100,38 @@ export default function AccountantClaimManagementPage() {
       seen.add(claim.userId);
       groups.push({
         id: claim.userId,
-        name: claim.claimant?.name || "Unknown user",
-        email: claim.claimant?.email ?? "",
-        departed: claim.claimant?.employmentStatus === "INACTIVE"
+        name: claim.user?.name || "Unknown user",
+        email: claim.user?.email ?? "",
+        departed: claim.user?.status === "INACTIVE"
       });
     });
     return groups;
   }, [members, claims]);
 
-  const handleStatusChange = async (claimId: string, status: ExpenseClaim["status"]) => {
-    const response = await fetch(`/api/expense-claims/${claimId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status })
+  const handleStatusChange = async (claim: ClaimRecord, status: ClaimStatus) => {
+    setBusyId(claim.id);
+    setProblems((prev) => {
+      const { [claim.id]: _gone, ...rest } = prev;
+      return rest;
     });
-    if (!response.ok) return;
-    setClaims((prev) => prev.map((claim) => (claim.id === claimId ? { ...claim, status } : claim)));
+    try {
+      const response = await fetch(`/api/expense-claims/${claim.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, seen: claim.updatedAt })
+      });
+      if (!response.ok) {
+        const problem = await claimProblem(response, "That change could not be saved. Please try again.");
+        setProblems((prev) => ({ ...prev, [claim.id]: problem }));
+        return;
+      }
+      const saved: ClaimRecord = await response.json();
+      setClaims((prev) => prev.map((one) => (one.id === saved.id ? saved : one)));
+    } catch {
+      setProblems((prev) => ({ ...prev, [claim.id]: "That change could not be saved. Please try again." }));
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
@@ -169,7 +152,9 @@ export default function AccountantClaimManagementPage() {
             {claimGroups.map((member) => {
               const memberClaims = claimsByUser.get(member.id) ?? [];
               const isOpen = activeUserId === member.id;
-              const totalAmount = memberClaims.reduce((sum, c) => sum + c.items.reduce((s, i) => s + i.amount, 0), 0);
+              const counted = countedClaims(memberClaims);
+              const totalAmount = claimsTotal(memberClaims);
+              const deletedCount = memberClaims.length - counted.length;
               return (
                 <div key={member.id} className="claims-group">
                   <button
@@ -187,8 +172,9 @@ export default function AccountantClaimManagementPage() {
                       <div className="muted">{member.email}</div>
                     </div>
                     <span className="muted">
-                      {memberClaims.length} claim{memberClaims.length !== 1 ? "s" : ""}
-                      {totalAmount > 0 ? ` · ₹${totalAmount.toLocaleString("en-IN")}` : ""}
+                      {counted.length} claim{counted.length !== 1 ? "s" : ""}
+                      {totalAmount > 0 ? ` · ${rupees(totalAmount)}` : ""}
+                      {deletedCount > 0 ? ` · ${deletedCount} deleted` : ""}
                     </span>
                   </button>
                   {isOpen ? (
@@ -211,32 +197,62 @@ export default function AccountantClaimManagementPage() {
                           </thead>
                           <tbody>
                             {memberClaims.map((claim) => {
-                              const total = claim.items.reduce((sum, item) => sum + item.amount, 0);
+                              const total = claimAmount(claim);
+                              const eventText = claim.items.map((item) => item.eventName).join(", ") || "—";
+                              const problem = problems[claim.id];
                               return (
-                                <tr key={claim.id}>
+                                <tr key={claim.id} className={claim.deletedAt ? "claim-deleted" : undefined}>
                                   <td>{claim.id.slice(0, 8).toUpperCase()}</td>
-                                  <td>{new Date(claim.submittedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</td>
-                                  <td>{claim.items.map((item) => item.eventName).join(", ") || "—"}</td>
+                                  <td>{stampDay(claim.submittedAt)}</td>
+                                  <td>
+                                    <span className="claim-strike">{eventText}</span>
+                                    <ClaimHistory
+                                      history={claim.history}
+                                      removedFiles={claim.removedFiles}
+                                      onPreview={setPreviewUrl}
+                                    />
+                                  </td>
                                   <td className="muted">{claim.items.map((item) => item.type).filter(Boolean).join(", ") || "—"}</td>
                                   <td className="muted">{claim.items.map((item) => item.location).filter(Boolean).join(", ") || "—"}</td>
-                                  <td style={{ fontWeight: 600 }}>₹{total.toLocaleString("en-IN")}</td>
+                                  <td style={{ fontWeight: 600 }}>
+                                    <span className="claim-strike">{rupees(total)}</span>
+                                    {!claim.deletedAt && claim.status === "INACTIVE" && wasEdited(claim.history) ? (
+                                      <span className="muted" style={{ marginLeft: 6, fontWeight: 400 }}>Edited</span>
+                                    ) : null}
+                                  </td>
                                   <td>
                                     <BillButtons attachments={claim.attachments} onPreview={setPreviewUrl} />
                                   </td>
                                   <td>
-                                    <select
-                                      className="input select"
-                                      value={claim.status}
-                                      onChange={(event) =>
-                                        handleStatusChange(claim.id, event.target.value as ExpenseClaim["status"])
-                                      }
-                                    >
-                                      {STATUS_OPTIONS.map((opt) => (
-                                        <option key={opt.value} value={opt.value}>
-                                          {opt.label}
-                                        </option>
-                                      ))}
-                                    </select>
+                                    {claim.deletedAt ? (
+                                      <span className="claim-deleted-by">
+                                        Deleted by {claim.deletedBy?.name ?? "someone"} on {stampDay(claim.deletedAt)}
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <select
+                                          className="input select claim-status"
+                                          value={claim.status}
+                                          disabled={busyId === claim.id}
+                                          aria-label={`Status of claim ${claim.id.slice(0, 8).toUpperCase()}`}
+                                          onChange={(event) => handleStatusChange(claim, event.target.value as ClaimStatus)}
+                                        >
+                                          {STATUS_OPTIONS.map((opt) => (
+                                            <option key={opt.value} value={opt.value}>
+                                              {opt.label}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        {problem ? (
+                                          <div className="auth-error" style={{ marginTop: 6 }}>
+                                            {problem}{" "}
+                                            <button className="link-button" type="button" onClick={loadClaims}>
+                                              Reload
+                                            </button>
+                                          </div>
+                                        ) : null}
+                                      </>
+                                    )}
                                   </td>
                                 </tr>
                               );

@@ -2,13 +2,14 @@
 
    A day is always a calendar day in India, written "YYYY-MM-DD", so days compare as text. */
 
-export type TaskStatus = "TBD" | "WAITING_CLIENT" | "COMPLETED" | "OTHER";
+export type TaskStatus = "TBD" | "WAITING_CLIENT" | "COMPLETED" | "OTHER" | "LOST";
 
 /** In the order the status box lists them. */
 export const TASK_STATUSES: { value: TaskStatus; label: string }[] = [
   { value: "COMPLETED", label: "Completed" },
   { value: "TBD", label: "TBD" },
   { value: "WAITING_CLIENT", label: "Waiting on the client" },
+  { value: "LOST", label: "Lost" },
   { value: "OTHER", label: "Other reason" }
 ];
 
@@ -62,7 +63,7 @@ export type StateRow = TaskState & { day: string; byName: string | null };
 
 /** Finished with: it leaves the list the day after. */
 export const isClosed = (state: Pick<TaskState, "status" | "reappearOn">) =>
-  state.status === "COMPLETED" || (state.status === "OTHER" && !state.reappearOn);
+  state.status === "COMPLETED" || state.status === "LOST" || (state.status === "OTHER" && !state.reappearOn);
 
 const NEW: TaskState = { status: "TBD", note: null, reappearOn: null };
 
@@ -166,11 +167,15 @@ export const eventTitle = (event: { companyName: string; eventName: string }) =>
   return name.toLowerCase().includes(company.toLowerCase()) ? name : `${company} – ${name}`;
 };
 
-/** Still being worked on, and past its deadline on the day being looked at. */
-export const isOverdue = (task: Pick<TaskRow, "due" | "status" | "reappearOn">, day: string) =>
-  !!task.due && task.due < day && !isClosed(task);
+/** Past its deadline on that day. While the client has it, the delay is the client's, not ours. */
+export const isLate = (task: Pick<TaskRow, "due" | "status">, day: string) =>
+  !!task.due && task.due < day && task.status !== "WAITING_CLIENT";
 
-/* Overdue and soonest first, tasks with no deadline after them, finished ones last. */
+/** Late, and still being worked on. */
+export const isOverdue = (task: Pick<TaskRow, "due" | "status" | "reappearOn">, day: string) =>
+  isLate(task, day) && !isClosed(task);
+
+/* The oldest deadline first, tasks with no deadline after them, finished ones last. */
 export const compareTasks = (a: TaskRow, b: TaskRow) =>
   Number(isClosed(a)) - Number(isClosed(b)) ||
   (a.due ?? "9999").localeCompare(b.due ?? "9999") ||

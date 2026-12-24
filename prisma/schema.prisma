@@ -67,7 +67,9 @@ model User {
   taskDigests      TaskDigest[]
   ratings          Rating[]
   sessions         Session[]
-  expenseClaims    ExpenseClaim[]
+  expenseClaims ExpenseClaim[] @relation("ExpenseClaimUser")
+  deletedClaims ExpenseClaim[] @relation("ExpenseClaimDeletedBy")
+  claimUpdates  ExpenseClaimUpdate[]
   uploads          Upload[]
   eventTeamMembers EventTeamMember[] @relation("EventTeamMembers")
   bdCalls          BdCall[]          @relation("BdCallAddedBy")
@@ -262,18 +264,38 @@ model EventTeamMember {
 }
 
 model ExpenseClaim {
-  id         String         @id @default(uuid())
-  userId     String
-  eventId    String?
-  status     Status         @default(INACTIVE)
-  submittedAt DateTime      @default(now())
-  createdAt  DateTime       @default(now())
-  updatedAt  DateTime       @updatedAt
+  id          String    @id @default(uuid())
+  userId      String
+  eventId     String?
+  status      Status    @default(INACTIVE)
+  submittedAt DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  /// Deleting an expense only strikes it through: the row stays on every list, for
+  /// accountability, and leaves every total (lib/claims.ts).
+  deletedAt   DateTime?
+  deletedById String?
 
-  user       User           @relation(fields: [userId], references: [id])
-  event      Event?         @relation(fields: [eventId], references: [id])
-  items      ExpenseItem[]
+  user        User                 @relation("ExpenseClaimUser", fields: [userId], references: [id])
+  deletedBy   User?                @relation("ExpenseClaimDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  event       Event?               @relation(fields: [eventId], references: [id])
+  items       ExpenseItem[]
   attachments ExpenseAttachment[]
+  updates     ExpenseClaimUpdate[]
+}
+
+/// The history of a claim: what was changed, by whom and when, in words.
+model ExpenseClaimUpdate {
+  id        String   @id @default(uuid())
+  claimId   String
+  change    String
+  byId      String?
+  createdAt DateTime @default(now())
+
+  claim ExpenseClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  by    User?        @relation(fields: [byId], references: [id], onDelete: SetNull)
+
+  @@index([claimId, createdAt])
 }
 
 model ExpenseItem {
@@ -294,6 +316,8 @@ model ExpenseAttachment {
   fileUrl   String
   fileType  String
   createdAt DateTime @default(now())
+  /// Taken off the claim in an edit. The file stays on record.
+  removedAt DateTime?
 
   claim     ExpenseClaim @relation(fields: [claimId], references: [id])
 }
@@ -516,6 +540,7 @@ enum TaskStatus {
   WAITING_CLIENT
   COMPLETED
   OTHER
+  LOST
 }
 
 /// One line of the daily task list. Nothing is copied from day to day: which days a task is

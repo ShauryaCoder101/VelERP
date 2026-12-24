@@ -137,6 +137,15 @@
   display: inline;
 }
 
+.tl-tail {
+  white-space: nowrap;
+}
+
+.tl-edit {
+  margin-left: 8px;
+  font-size: 12.5px;
+}
+
 .tl-note {
   display: -webkit-box;
   -webkit-line-clamp: 2;

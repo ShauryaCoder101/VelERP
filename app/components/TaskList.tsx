@@ -30,6 +30,7 @@ const PICKS: { key: PickKey; label: string }[] = [
   { key: "overdue", label: "Past the deadline" },
   { key: "TBD", label: "TBD" },
   { key: "WAITING_CLIENT", label: "Waiting on the client" },
+  { key: "LOST", label: "Lost" },
   { key: "OTHER", label: "Other reason" },
   { key: "COMPLETED", label: "Completed" }
 ];
@@ -430,7 +431,7 @@ export default function TaskList({ start }: { start: TaskStart }) {
       <section className="page-header">
         <div>
           <h1>Tasks</h1>
-          <p>Everything the team is working on today, and what is still open from before.</p>
+          <p>Everything the team is working on today, and what is still open from before. Anyone can add or change a task.</p>
         </div>
       </section>
 
@@ -617,7 +618,7 @@ export default function TaskList({ start }: { start: TaskStart }) {
                 ) : (
                   shown.map((task) => {
                     const status = statusOf(task);
-                    const deadline = deadlineText(task, day, today);
+                    const deadline = deadlineText({ ...task, status }, day, today);
                     const comeback = comebackText(task, day, today);
                     const done = isClosed({ status, reappearOn: task.reappearOn });
                     return (
@@ -627,7 +628,19 @@ export default function TaskList({ start }: { start: TaskStart }) {
                           <button className="link-button hover-text tl-title" type="button" onClick={() => setDetailId(task.id)}>
                             {task.title}
                           </button>{" "}
-                          <span className="cell-meta tl-number">#{task.number}</span>
+                          <span className="tl-tail">
+                            <span className="cell-meta tl-number">#{task.number}</span>
+                            {onToday ? (
+                              <button
+                                className="link-button hover-text tl-edit"
+                                type="button"
+                                onClick={() => setDetailId(task.id)}
+                                aria-label={`Edit ${task.title}`}
+                              >
+                                Edit
+                              </button>
+                            ) : null}
+                          </span>
                           {task.note ? (
                             <div className="cell-meta tl-note">
                               {task.note}
@@ -699,6 +712,14 @@ export default function TaskList({ start }: { start: TaskStart }) {
                       {task.title}
                     </button>{" "}
                     <span className="cell-meta tl-number">#{task.number}</span>
+                    <button
+                      className="link-button hover-text tl-edit"
+                      type="button"
+                      onClick={() => setDetailId(task.id)}
+                      aria-label={`Edit ${task.title}`}
+                    >
+                      Edit
+                    </button>
                     <div className="cell-meta">
                       {task.eventName} · {task.people.map((member) => member.name).join(", ") || "—"}
                     </div>

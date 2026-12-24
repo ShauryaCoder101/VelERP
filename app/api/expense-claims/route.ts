@@ -1,32 +1,20 @@
 import { prisma } from "../../../lib/db";
 import { getRequestUser, requireMinLevel } from "../../../lib/rbac-server";
 import { isUuid } from "../../../lib/client-id";
+import { MAX_CLAIM_FILES } from "../../../lib/claims";
+import { loadClaims, readAmountAndDate, readFiles, type FileInput } from "../../../lib/claim-store";
 
 export async function GET(request: Request) {
   const { id: userId, role } = await getRequestUser(request);
   if (!userId) return new Response("Forbidden", { status: 403 });
 
+  /* ?mine=1 is a person's own record. Without it, whoever approves expenses gets everybody's. */
+  const mine = new URL(request.url).searchParams.get("mine") === "1";
   const isManager = requireMinLevel(role, 2) || role === "Accountant";
-  const claims = await prisma.expenseClaim.findMany({
-    where: isManager ? undefined : { userId },
-    /* The claimant is carried on the claim itself so the approval screen can render
-       people who have since left the company - they are no longer in /api/team, but
-       the money they claimed is still owed. */
-    include: {
-      items: true,
-      attachments: true,
-      event: true,
-      user: { select: { id: true, name: true, email: true, status: true } }
-    },
-    orderBy: { submittedAt: "desc" }
-  });
-  return Response.json(claims);
+  return Response.json(await loadClaims(isManager && !mine ? {} : { userId }));
 }
 
-const MAX_ATTACHMENTS = 10;
-
 type ItemInput = { eventName: string; location: string; type: string; date: Date; amount: number };
-type FileInput = { fileUrl: string; fileType: string };
 
 /* Everything a person can change between two attempts, in an order-free form. */
 const fingerprint = (claim: { eventId: string | null; items: ItemInput[]; attachments: FileInput[] }) =>
@@ -63,39 +51,23 @@ export async function POST(request: Request) {
 
   const items: ItemInput[] = [];
   for (const raw of body.items) {
-    if (!raw || typeof raw !== "object") {
-      return Response.json({ error: "One of the expenses could not be read." }, { status: 400 });
-    }
-    const amount = typeof raw.amount === "number" || typeof raw.amount === "string" ? Number(raw.amount) : NaN;
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return Response.json({ error: "Every expense needs an amount greater than zero." }, { status: 400 });
-    }
-    const date = new Date(raw.date);
-    if (Number.isNaN(date.getTime())) {
-      return Response.json({ error: "Every expense needs a valid date." }, { status: 400 });
-    }
+    const read = readAmountAndDate(raw);
+    if ("problem" in read) return Response.json({ error: read.problem }, { status: 400 });
     items.push({
       eventName: String(raw.eventName ?? ""),
       location: String(raw.location ?? ""),
       type: String(raw.type ?? ""),
-      date,
-      amount
+      ...read
     });
   }
 
-  const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
-  if (rawAttachments.length > MAX_ATTACHMENTS) {
+  const attachments = readFiles(body.attachments);
+  if ("problem" in attachments) return Response.json({ error: attachments.problem }, { status: 400 });
+  if (attachments.length > MAX_CLAIM_FILES) {
     return Response.json(
-      { error: `A claim can carry at most ${MAX_ATTACHMENTS} files. Please file the rest as a second claim.` },
+      { error: `A claim can carry at most ${MAX_CLAIM_FILES} files. Please file the rest as a second claim.` },
       { status: 400 }
     );
-  }
-  const attachments: FileInput[] = [];
-  for (const file of rawAttachments) {
-    if (!file || typeof file.fileUrl !== "string" || typeof file.fileType !== "string" || !file.fileUrl) {
-      return Response.json({ error: "One of the attached files could not be read." }, { status: 400 });
-    }
-    attachments.push({ fileUrl: file.fileUrl, fileType: file.fileType });
   }
 
   const eventId: string | null = typeof body.eventId === "string" && body.eventId ? body.eventId : null;
@@ -119,9 +91,15 @@ export async function POST(request: Request) {
     if (error?.code === "P2002" && claimId) {
       const existing = await prisma.expenseClaim.findUnique({
         where: { id: claimId },
-        include: { items: true, attachments: true }
+        include: { items: true, attachments: { where: { removedAt: null } } }
       });
       if (existing && existing.userId === userId) {
+        if (existing.deletedAt) {
+          return Response.json(
+            { error: "This claim was already filed and then deleted. Reload the page to file it again." },
+            { status: 409 }
+          );
+        }
         /* The body just sent was NOT applied. If the person changed something between the
            two attempts (a corrected total, a different sheet) the page has to be told, or
            it reports a total that was never filed. An identical retry is just a success. */

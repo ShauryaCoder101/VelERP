@@ -9,6 +9,8 @@ import BillButtons from "../../../components/BillButtons";
 import { normalizeRole } from "../../../../lib/rbac";
 import { isManagingDirector } from "../../../../lib/event-artifacts";
 import { decodeEventUploads } from "../../../../lib/event-uploads-wire";
+import { claimAmount, claimStatusLabel, claimsTotal, countedClaims } from "../../../../lib/claims";
+import "../../../components/claims.css";
 
 type ExpenseItemRow = {
   id: string;
@@ -28,6 +30,8 @@ type ClaimAttachment = {
 type ClaimItem = {
   id: string;
   status: string;
+  /* A deleted expense keeps its row, struck through, and leaves every count and total. */
+  deletedAt: string | null;
   createdAt: string;
   user: { id: string; name: string; designation: string };
   items: ExpenseItemRow[];
@@ -723,7 +727,7 @@ export default function EventDetailPage() {
       <section className="panel" style={{ marginTop: 16 }}>
         <div className="panel-header claims-header">
           <h2>Expense Claims</h2>
-          <span className="muted">{ev.claims.length} claim{ev.claims.length !== 1 ? "s" : ""} · ₹{ev.claims.reduce((sum, c) => sum + c.items.reduce((s, i) => s + i.amount, 0), 0).toLocaleString("en-IN")}</span>
+          <span className="muted">{countedClaims(ev.claims).length} claim{countedClaims(ev.claims).length !== 1 ? "s" : ""} · ₹{claimsTotal(ev.claims).toLocaleString("en-IN")}</span>
         </div>
         <div className="panel-body">
           {ev.claims.length === 0 ? (
@@ -733,10 +737,11 @@ export default function EventDetailPage() {
               {/* Per-employee breakdown */}
               {(() => {
                 const byEmployee = new Map<string, { name: string; designation: string; total: number; count: number }>();
-                ev.claims.forEach((claim) => {
+                /* Someone whose only expenses were deleted gets no card at all. */
+                countedClaims(ev.claims).forEach((claim) => {
                   const key = claim.user.id;
                   const existing = byEmployee.get(key);
-                  const claimTotal = claim.items.reduce((s, i) => s + i.amount, 0);
+                  const claimTotal = claimAmount(claim);
                   if (existing) {
                     existing.total += claimTotal;
                     existing.count += 1;
@@ -744,7 +749,7 @@ export default function EventDetailPage() {
                     byEmployee.set(key, { name: claim.user.name, designation: claim.user.designation, total: claimTotal, count: 1 });
                   }
                 });
-                const grandTotal = ev.claims.reduce((sum, c) => sum + c.items.reduce((s, i) => s + i.amount, 0), 0);
+                const grandTotal = claimsTotal(ev.claims);
                 const employees = Array.from(byEmployee.values()).sort((a, b) => b.total - a.total);
                 return (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
@@ -790,23 +795,23 @@ export default function EventDetailPage() {
                   </thead>
                   <tbody>
                     {ev.claims.map((claim) => {
-                      const total = claim.items.reduce((s, i) => s + i.amount, 0);
-                      const statusLabel = claim.status === "ACTIVE" ? "Approved" : claim.status === "INACTIVE" ? "Pending" : claim.status;
+                      const total = claimAmount(claim);
+                      const statusLabel = claimStatusLabel(claim);
                       const statusClass = claim.status === "ACTIVE" ? "active" : "inactive";
                       return (
-                        <tr key={claim.id}>
+                        <tr key={claim.id} className={claim.deletedAt ? "claim-deleted" : undefined}>
                           <td>
                             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                               <span className="avatar" style={{ width: 28, height: 28, fontSize: 11 }}>{claim.user.name.charAt(0)}</span>
                               <div>
-                                <strong>{claim.user.name}</strong>
+                                <strong className="claim-strike">{claim.user.name}</strong>
                                 <div className="muted">{claim.user.designation}</div>
                               </div>
                             </div>
                           </td>
                           <td><span className={`status-pill ${statusClass}`}>{statusLabel}</span></td>
                           <td>{claim.items.length} item{claim.items.length !== 1 ? "s" : ""}</td>
-                          <td style={{ fontWeight: 600 }}>₹{total.toLocaleString("en-IN")}</td>
+                          <td style={{ fontWeight: 600 }}><span className="claim-strike">₹{total.toLocaleString("en-IN")}</span></td>
                           <td>
                             <BillButtons attachments={claim.attachments ?? []} onPreview={setBillPreviewUrl} />
                           </td>
@@ -818,7 +823,7 @@ export default function EventDetailPage() {
                   <tfoot>
                     <tr style={{ background: "var(--gray-100)", fontWeight: 700 }}>
                       <td colSpan={3} style={{ textAlign: "right", paddingRight: 16 }}>Grand Total</td>
-                      <td style={{ color: "var(--red)", fontSize: 15 }}>₹{ev.claims.reduce((sum, c) => sum + c.items.reduce((s, i) => s + i.amount, 0), 0).toLocaleString("en-IN")}</td>
+                      <td style={{ color: "var(--red)", fontSize: 15 }}>₹{claimsTotal(ev.claims).toLocaleString("en-IN")}</td>
                       <td />
                       <td />
                     </tr>
@@ -987,7 +992,7 @@ export default function EventDetailPage() {
         <div className="modal-overlay" role="dialog" aria-modal="true">
           <div className="modal-card" style={{ maxWidth: 420 }}>
             <h3>Delete Event</h3>
-            <p>Are you sure you want to delete <strong>{ev.eventName}</strong>? This will remove all associated vendors, artists, team members, uploads, and expense claims. This action cannot be undone.</p>
+            <p>Are you sure you want to delete <strong>{ev.eventName}</strong>? This will remove its vendors, artists, team members and uploads. Its expense claims and tasks are kept. This action cannot be undone.</p>
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setDeleteConfirm(false)}>Cancel</button>
               <button className="btn-primary" type="button" onClick={handleDelete} style={{ background: "var(--red)" }}>Delete Event</button>

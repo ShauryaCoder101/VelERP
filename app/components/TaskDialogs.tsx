@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   INTERNAL,
   NOTE_MAX,
@@ -13,6 +13,7 @@ import {
   type TaskRow
 } from "../../lib/tasks";
 import { useSubmitLock } from "../../lib/use-submit-lock";
+import { DiscardLine, useDialogShell } from "./DialogShell";
 import { EventPicker, PeoplePicker, type EventChoice } from "./TaskPickers";
 import "./tasks.css";
 
@@ -39,54 +40,6 @@ export async function send(url: string, method: "POST" | "PATCH" | "DELETE", bod
   } catch {
     return `${failed} Check your internet connection and try again.`;
   }
-}
-
-/* Escape, the backdrop and where the focus goes back to, for both dialogs here. A dialog
-   with something typed in it asks before it throws that away. */
-function useDialogShell({ busy, dirty, onClose }: { busy: boolean; dirty: boolean; onClose: () => void }) {
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [asking, setAsking] = useState(false);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    cardRef.current?.querySelector<HTMLElement>("input, textarea, select, button")?.focus();
-    return () => previous?.focus?.();
-  }, []);
-
-  const tryClose = useMemo(
-    () => () => {
-      if (busy) return;
-      if (dirty) setAsking(true);
-      else onClose();
-    },
-    [busy, dirty, onClose]
-  );
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") tryClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [tryClose]);
-
-  return { cardRef, asking, tryClose, keep: () => setAsking(false) };
-}
-
-function DiscardLine({ onDiscard, onKeep }: { onDiscard: () => void; onKeep: () => void }) {
-  return (
-    <p className="tl-discard" role="alert">
-      You have typed something that is not saved.{" "}
-      <button type="button" className="link-button hover-text" onClick={onDiscard}>
-        Discard it
-      </button>{" "}
-      or{" "}
-      <button type="button" className="link-button hover-text" onClick={onKeep}>
-        keep writing
-      </button>
-      .
-    </p>
-  );
 }
 
 /* ── Other reason ─────────────────────────────────────────── */
@@ -483,7 +436,8 @@ export function TaskDetailDialog({
               </div>
             ) : (
               <p className="muted">
-                Only {task.createdBy.name}, who added it, or the Managing Director can delete this task.
+                Anyone can change this task. Only {task.createdBy.name}, who added it, or the Managing Director can
+                delete it.
               </p>
             )}
 

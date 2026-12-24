@@ -401,7 +401,7 @@ const statusFrom = (note: string): "TBD" | "WAITING_CLIENT" =>
 
 const STATUS_WORDS = new Set(["", ...TASK_STATUSES.map((status) => status.label.toLowerCase())]);
 
-const FINISHED_NOTE = /^(closed|done|completed)\.?$/i;
+const FINISHED_NOTE = /^(closed|done|completed|lost)\.?$/i;
 
 /* ── Columns ──────────────────────────────────────────────── */
 

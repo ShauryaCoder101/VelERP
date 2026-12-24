@@ -191,7 +191,7 @@ export async function GET(request: Request) {
 
   /* 2 — expense claims still awaiting approval. Accountants only. */
   const pendingClaims = await prisma.expenseClaim.findMany({
-    where: { status: "INACTIVE" },
+    where: { status: "INACTIVE", deletedAt: null },
     select: {
       id: true,
       submittedAt: true,

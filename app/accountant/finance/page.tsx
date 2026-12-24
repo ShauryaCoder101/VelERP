@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { countedClaims } from "../../../lib/claims";
+import "../../components/claims.css";
 
 type Claim = {
   id: string;
   userName: string;
   submittedAt: string;
   totalAmount: number;
+  /* A deleted claim stays in the table, struck through, and out of every total. */
+  deletedAt: string | null;
 };
 
 type FinanceEvent = {
@@ -35,7 +39,8 @@ export default function FinancePage() {
             totalAmount: (claim.items ?? []).reduce(
               (sum: number, item: any) => sum + Number(item.amount),
               0
-            )
+            ),
+            deletedAt: claim.deletedAt ?? null
           }))
         }))
       );
@@ -49,7 +54,7 @@ export default function FinancePage() {
   );
 
   const totalClaims = (eventItem: FinanceEvent) =>
-    eventItem.claims.reduce((sum, claim) => sum + claim.totalAmount, 0);
+    countedClaims(eventItem.claims).reduce((sum, claim) => sum + claim.totalAmount, 0);
 
   return (
     <>
@@ -69,7 +74,7 @@ export default function FinancePage() {
             onClick={() => setActiveEventId(eventItem.id)}
           >
             <h3>{eventItem.eventName}</h3>
-            <p className="muted">Claims: {eventItem.claims.length}</p>
+            <p className="muted">Claims: {countedClaims(eventItem.claims).length}</p>
             <p className="muted">Total Amount: {totalClaims(eventItem).toFixed(2)}</p>
           </button>
         ))}
@@ -100,10 +105,15 @@ export default function FinancePage() {
                       </thead>
                       <tbody>
                         {selectedEvent.claims.map((claim) => (
-                          <tr key={claim.id}>
-                            <td>{claim.userName}</td>
+                          <tr key={claim.id} className={claim.deletedAt ? "claim-deleted" : undefined}>
+                            <td>
+                              <span className="claim-strike">{claim.userName}</span>
+                              {claim.deletedAt ? <span className="claim-deleted-by">Deleted</span> : null}
+                            </td>
                             <td>{new Date(claim.submittedAt).toLocaleDateString()}</td>
-                            <td>{claim.totalAmount.toFixed(2)}</td>
+                            <td>
+                              <span className="claim-strike">{claim.totalAmount.toFixed(2)}</span>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
