@@ -39,16 +39,20 @@ export default function AppShell({ groups, children }: AppShellProps) {
     return () => document.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
-  /* The topbar states where you are. A second copy of the logo did not. */
-  const pageTitle = useMemo(() => {
+  /* The one link this page belongs to. The closest match wins, because the accountant's
+     dashboard is /accountant and every other page of theirs sits underneath it. */
+  const current = useMemo(() => {
     const links = groups.flatMap((g) => g.links);
-    const exact = links.find((l) => l.href === pathname);
-    if (exact) return exact.label;
-    const nested = links
-      .filter((l) => l.href !== "/" && pathname.startsWith(`${l.href}/`))
-      .sort((a, b) => b.href.length - a.href.length)[0];
-    return nested?.label ?? "Velocity ERP";
+    return (
+      links.find((l) => l.href === pathname) ??
+      links
+        .filter((l) => l.href !== "/" && pathname.startsWith(`${l.href}/`))
+        .sort((a, b) => b.href.length - a.href.length)[0]
+    );
   }, [groups, pathname]);
+
+  /* The topbar states where you are. A second copy of the logo did not. */
+  const pageTitle = current?.label ?? "Velocity ERP";
 
   return (
     <div className="dashboard">
@@ -72,8 +76,7 @@ export default function AppShell({ groups, children }: AppShellProps) {
             <div key={group.label}>
               <div className="nav-group-label">{group.label}</div>
               {group.links.map((link) => {
-                const isActive =
-                  link.href === "/" ? pathname === "/" : pathname === link.href || pathname.startsWith(`${link.href}/`);
+                const isActive = link.href === current?.href;
                 return (
                   <Link
                     key={link.href}
@@ -118,7 +121,8 @@ export default function AppShell({ groups, children }: AppShellProps) {
           <TopbarActions />
         </header>
 
-        <main className="content">{children}</main>
+        {/* Focusable by script only, for a dialog whose opener is gone when it closes. */}
+        <main className="content" tabIndex={-1}>{children}</main>
 
         <footer className="footer">
           <span className="footer-brand">Velocity Brand Server Pvt. Ltd.</span>

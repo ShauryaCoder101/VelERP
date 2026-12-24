@@ -33,15 +33,19 @@ const eventInclude = {
   }
 };
 
+const { claims: _claims, ...eventWithoutClaims } = eventInclude;
+
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   /* This payload carries expense-claim amounts and vendor finance — employees only. */
   const { id: userId } = await getRequestUser(request);
   if (!userId) return new Response("Forbidden", { status: 403 });
 
   const { id } = await context.params;
+  /* The accountant's event page asks for the claims separately, with their history. */
+  const withClaims = request.nextUrl.searchParams.get("claims") !== "0";
   const event = await prisma.event.findUnique({
     where: { id },
-    include: eventInclude
+    include: withClaims ? eventInclude : eventWithoutClaims
   });
   if (!event) return new Response("Not found", { status: 404 });
   return Response.json(event);

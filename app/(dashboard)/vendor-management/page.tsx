@@ -69,6 +69,8 @@ export default function VendorManagementPage() {
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const directory = useDirectory(vendors, toEntry, VENDOR_KINDS);
   const [loading, setLoading] = useState(true);
+  /* A list that failed to load must not read as "No onboarded vendors yet". */
+  const [failed, setFailed] = useState(false);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [ratingVendorId, setRatingVendorId] = useState<string | null>(null);
   const [historyVendorId, setHistoryVendorId] = useState<string | null>(null);
@@ -90,11 +92,12 @@ export default function VendorManagementPage() {
   }, []);
 
   // Fetch vendors
-  useEffect(() => {
-    const loadVendors = async () => {
-      setLoading(true);
+  const loadVendors = async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
       const response = await fetch("/api/vendors");
-      if (!response.ok) { setLoading(false); return; }
+      if (!response.ok) throw new Error("not loaded");
       const data = await response.json();
       const mapped = data.map((vendor: any) => ({
         id: vendor.id,
@@ -120,9 +123,15 @@ export default function VendorManagementPage() {
         }))
       }));
       setVendors(mapped);
+    } catch {
+      setFailed(true);
+    } finally {
       setLoading(false);
-    };
-    loadVendors().catch(() => setLoading(false));
+    }
+  };
+
+  useEffect(() => {
+    loadVendors();
   }, []);
 
   const handleAddVendor = () => {
@@ -386,14 +395,30 @@ export default function VendorManagementPage() {
                 </tr>
               </thead>
               <tbody>
-                {loading ? (
-                  <SkeletonTableRows />
-                ) : vendors.length === 0 ? (
+                {/* Above the rows, not instead of them: one added after a failed load must still
+                    show, or it looks unsaved and gets added twice. */}
+                {failed ? (
                   <tr>
                     <td colSpan={13}>
-                      <div className="empty-state">No onboarded vendors yet.</div>
+                      <div className="empty-state" role="alert">
+                        <p>The {vendors.length > 0 ? "other " : ""}vendors could not be loaded.</p>
+                        <button className="btn-outline hover-text" type="button" onClick={loadVendors}>
+                          Try again
+                        </button>
+                      </div>
                     </td>
                   </tr>
+                ) : null}
+                {loading && vendors.length === 0 ? (
+                  <SkeletonTableRows />
+                ) : vendors.length === 0 ? (
+                  failed ? null : (
+                    <tr>
+                      <td colSpan={13}>
+                        <div className="empty-state">No onboarded vendors yet.</div>
+                      </td>
+                    </tr>
+                  )
                 ) : directory.shown.length === 0 ? (
                   <tr>
                     <td colSpan={13}>

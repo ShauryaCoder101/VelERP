@@ -12,7 +12,11 @@ export function useDialogShell({ busy, dirty, onClose }: { busy: boolean; dirty:
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     cardRef.current?.querySelector<HTMLElement>("input, textarea, select, button")?.focus();
-    return () => previous?.focus?.();
+    /* What opened the dialog may itself be gone by now, as after deleting a row. */
+    return () => {
+      if (previous?.isConnected) previous.focus();
+      else document.querySelector("main")?.focus({ preventScroll: true });
+    };
   }, []);
 
   const tryClose = useMemo(

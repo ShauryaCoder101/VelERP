@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { claimStatusLabel, claimsTotal, countedClaims } from "../../../../lib/claims";
-import "../../../components/claims.css";
+import { claimProblem } from "../../../../lib/claims";
+import { useDialogShell } from "../../../components/DialogShell";
+import EventClaims from "../../../components/EventClaims";
 
 type FinanceRow = {
   id: string;
@@ -39,7 +40,6 @@ type EventDetail = {
   vendors: { vendor: { id: string; companyName: string; phone: string; work: string; location?: string; gstin?: string; panCard?: string; pocName?: string } }[];
   teamMembers: { user: { id: string; name: string; designation: string } }[];
   finances: any[];
-  claims: any[];
   sanctions: any[];
 };
 
@@ -91,6 +91,19 @@ const fmt = (iso: string) => {
 
 const cur = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
+const toFinanceRow = (f: any): FinanceRow => ({
+  id: f.id,
+  vendorId: f.vendorId,
+  vendorName: f.vendor?.companyName ?? "",
+  vendorWork: f.vendor?.work ?? "",
+  quotedAmount: f.quotedAmount,
+  advancePaid: f.advancePaid,
+  totalPaid: f.totalPaid,
+  closed: f.closed,
+  paymentMode: f.paymentMode ?? "NOTA",
+  notes: f.notes ?? ""
+});
+
 /* Skeleton */
 const SkeletonPanel = ({ rows = 4 }: { rows?: number }) => (
   <section className="skeleton-panel">
@@ -103,6 +116,45 @@ const SkeletonPanel = ({ rows = 4 }: { rows?: number }) => (
     ))}
   </section>
 );
+
+/* Nothing is kept of a sanctioned amount once it is removed, so it takes the same typed word
+   as deleting a vendor or an artist. */
+function RemoveSanctionDialog({
+  row,
+  busy,
+  problem,
+  onRemove,
+  onClose
+}: {
+  row: SanctionRow;
+  busy: boolean;
+  problem: ReactNode;
+  onRemove: () => void;
+  onClose: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const titleId = useId();
+  const { cardRef, tryClose } = useDialogShell({ busy, dirty: false, onClose });
+  return (
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={tryClose}>
+      <div className="modal-card" ref={cardRef} style={{ maxWidth: 440 }} onClick={(event) => event.stopPropagation()}>
+        <h3 id={titleId}>Remove this sanctioned amount?</h3>
+        <p>
+          {cur(row.sanctionedAmount)} sanctioned to {row.userName}. No record of it is kept, and this cannot be undone.
+        </p>
+        <label className="auth-label" htmlFor="sanc-remove">Type DELETE to confirm</label>
+        <input id="sanc-remove" className="input" value={typed} autoComplete="off" onChange={(event) => setTyped(event.target.value)} />
+        {problem}
+        <div className="modal-actions">
+          <button className="btn-outline hover-text" type="button" onClick={tryClose} disabled={busy}>Cancel</button>
+          <button className="btn-primary" type="button" onClick={onRemove} disabled={busy || typed !== "DELETE"}>
+            {busy ? "Removing…" : "Remove"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function AccountantEventDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -122,25 +174,47 @@ export default function AccountantEventDetailPage() {
   const [sanctionEditId, setSanctionEditId] = useState<string | null>(null); // userId being edited, or "NEW" for adding
   const [sanctionForm, setSanctionForm] = useState({ userId: "", sanctionedAmount: 0, notes: "" });
   const [sanctionSaving, setSanctionSaving] = useState(false);
+  const [removing, setRemoving] = useState<SanctionRow | null>(null);
+  /* The vendor whose payment is being closed or reopened. */
+  const [closingId, setClosingId] = useState<string | null>(null);
+
+  /* Said next to what was being changed: in the open dialog, or in the vendor's own row. */
+  const [problem, setProblem] = useState<{ about: "vendors" | "sanctions"; text: string } | null>(null);
+  const [problemRow, setProblemRow] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  /* The saved record, or null with the reason on screen. Nothing on this page may look
+     saved until the server has said so. */
+  const send = async (about: "vendors" | "sanctions", method: "POST" | "DELETE", body: object) => {
+    const otherwise = "That could not be saved. Please try again.";
+    setProblem(null);
+    try {
+      const response = await fetch(`/api/events/${id}/${about === "vendors" ? "finance" : "sanctions"}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (response.ok) return await response.json();
+      setProblem({ about, text: await claimProblem(response, otherwise) });
+    } catch {
+      setProblem({ about, text: otherwise });
+    }
+    return null;
+  };
 
   const loadEvent = () => {
-    fetch(`/api/events/${id}`)
-      .then((r) => (r.ok ? r.json() : null))
+    setLoading(true);
+    setFailed(false);
+    fetch(`/api/events/${id}?claims=0`)
+      .then((r) => {
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error("not loaded");
+        return r.json();
+      })
       .then((d) => {
         setEv(d);
         if (d?.finances) {
-          setFinances(d.finances.map((f: any) => ({
-            id: f.id,
-            vendorId: f.vendorId,
-            vendorName: f.vendor?.companyName ?? "",
-            vendorWork: f.vendor?.work ?? "",
-            quotedAmount: f.quotedAmount,
-            advancePaid: f.advancePaid,
-            totalPaid: f.totalPaid,
-            closed: f.closed,
-            paymentMode: f.paymentMode ?? "NOTA",
-            notes: f.notes ?? ""
-          })));
+          setFinances(d.finances.map(toFinanceRow));
         }
         if (d?.sanctions) {
           setSanctions(d.sanctions.map((s: any) => ({
@@ -154,7 +228,10 @@ export default function AccountantEventDetailPage() {
         }
         setLoading(false);
       })
-      .catch(() => setLoading(false));
+      .catch(() => {
+        setFailed(true);
+        setLoading(false);
+      });
   };
 
   useEffect(() => { loadEvent(); }, [id]);
@@ -163,6 +240,9 @@ export default function AccountantEventDetailPage() {
 
   const openFinanceEdit = (vendorId: string) => {
     const existing = finances.find((f) => f.vendorId === vendorId);
+    setProblem(null);
+    /* From here a problem belongs to the dialog, not to the row that last had one. */
+    setProblemRow(null);
     setFinanceEditId(vendorId);
     setFinanceForm({
       quotedAmount: existing?.quotedAmount ?? 0,
@@ -173,73 +253,40 @@ export default function AccountantEventDetailPage() {
     });
   };
 
+  const keepFinance = (row: FinanceRow) =>
+    setFinances((prev) =>
+      prev.some((f) => f.vendorId === row.vendorId) ? prev.map((f) => (f.vendorId === row.vendorId ? row : f)) : [...prev, row]
+    );
+
   const saveFinance = async () => {
     if (!ev || !financeEditId) return;
     setFinanceSaving(true);
-    const res = await fetch(`/api/events/${ev.id}/finance`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        vendorId: financeEditId,
-        quotedAmount: financeForm.quotedAmount,
-        advancePaid: financeForm.advancePaid,
-        totalPaid: financeForm.totalPaid,
-        paymentMode: financeForm.paymentMode,
-        notes: financeForm.notes
-      })
-    });
+    const saved = await send("vendors", "POST", { vendorId: financeEditId, ...financeForm });
     setFinanceSaving(false);
-    if (!res.ok) return;
-    const saved = await res.json();
-    setFinances((prev) => {
-      const idx = prev.findIndex((f) => f.vendorId === financeEditId);
-      const row: FinanceRow = {
-        id: saved.id,
-        vendorId: saved.vendorId,
-        vendorName: saved.vendor?.companyName ?? prev[idx]?.vendorName ?? "",
-        vendorWork: saved.vendor?.work ?? prev[idx]?.vendorWork ?? "",
-        quotedAmount: saved.quotedAmount,
-        advancePaid: saved.advancePaid,
-        totalPaid: saved.totalPaid,
-        closed: saved.closed,
-        paymentMode: saved.paymentMode ?? "NOTA",
-        notes: saved.notes ?? ""
-      };
-      if (idx >= 0) { const next = [...prev]; next[idx] = row; return next; }
-      return [...prev, row];
-    });
+    if (!saved) return;
+    keepFinance(toFinanceRow(saved));
     setFinanceEditId(null);
   };
 
-  const closeVendorPayment = async (vendorId: string) => {
-    if (!ev) return;
-    await fetch(`/api/events/${ev.id}/finance`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ vendorId, closed: true })
-    });
-    setFinances((prev) => prev.map((f) => f.vendorId === vendorId ? { ...f, closed: true } : f));
-  };
-
-  const reopenVendorPayment = async (vendorId: string) => {
-    if (!ev) return;
-    await fetch(`/api/events/${ev.id}/finance`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ vendorId, closed: false })
-    });
-    setFinances((prev) => prev.map((f) => f.vendorId === vendorId ? { ...f, closed: false } : f));
+  const setVendorClosed = async (vendorId: string, closed: boolean) => {
+    setClosingId(vendorId);
+    setProblemRow(vendorId);
+    const saved = await send("vendors", "POST", { vendorId, closed });
+    setClosingId(null);
+    if (saved) keepFinance(toFinanceRow(saved));
   };
 
   // ── Sanction handlers ──
 
   const openSanctionAdd = () => {
+    setProblem(null);
     setSanctionEditId("NEW");
     setSanctionForm({ userId: "", sanctionedAmount: 0, notes: "" });
   };
 
   const openSanctionEdit = (userId: string) => {
     const existing = sanctions.find((s) => s.userId === userId);
+    setProblem(null);
     setSanctionEditId(userId);
     setSanctionForm({
       userId,
@@ -253,18 +300,13 @@ export default function AccountantEventDetailPage() {
     const targetUserId = sanctionEditId === "NEW" ? sanctionForm.userId : sanctionEditId;
     if (!targetUserId) return;
     setSanctionSaving(true);
-    const res = await fetch(`/api/events/${ev.id}/sanctions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        userId: targetUserId,
-        sanctionedAmount: sanctionForm.sanctionedAmount,
-        notes: sanctionForm.notes
-      })
+    const saved = await send("sanctions", "POST", {
+      userId: targetUserId,
+      sanctionedAmount: sanctionForm.sanctionedAmount,
+      notes: sanctionForm.notes
     });
     setSanctionSaving(false);
-    if (!res.ok) return;
-    const saved = await res.json();
+    if (!saved) return;
     const row: SanctionRow = {
       id: saved.id,
       userId: saved.userId,
@@ -281,14 +323,13 @@ export default function AccountantEventDetailPage() {
     setSanctionEditId(null);
   };
 
-  const deleteSanction = async (userId: string) => {
-    if (!ev) return;
-    await fetch(`/api/events/${ev.id}/sanctions`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId })
-    });
-    setSanctions((prev) => prev.filter((s) => s.userId !== userId));
+  const deleteSanction = async (row: SanctionRow) => {
+    setSanctionSaving(true);
+    const gone = await send("sanctions", "DELETE", { userId: row.userId });
+    setSanctionSaving(false);
+    if (!gone) return;
+    setSanctions((prev) => prev.filter((s) => s.userId !== row.userId));
+    setRemoving(null);
   };
 
   if (loading) {
@@ -311,29 +352,54 @@ export default function AccountantEventDetailPage() {
     );
   }
 
+  if (failed) {
+    return (
+      <div className="empty-state" role="alert">
+        <p>This event could not be loaded.</p>
+        <button className="btn-outline hover-text" type="button" onClick={loadEvent}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+
   if (!ev) return <p style={{ padding: 32 }}>Event not found.</p>;
+
+  const problemLine = (about: "vendors" | "sanctions") =>
+    problem?.about === about ? (
+      <p className="auth-error" role="alert">
+        {problem.text}
+      </p>
+    ) : null;
 
   const phase = phaseLabel(ev.phase);
   const color = phaseColor(ev.phase);
 
   const financeMap = new Map(finances.map((f) => [f.vendorId, f]));
-  const allEventVendors = ev.vendors.map((v) => {
+  const linkedVendors = ev.vendors.map((v) => {
     const f = financeMap.get(v.vendor.id);
     return {
+      gone: false,
       vendorId: v.vendor.id, vendorName: v.vendor.companyName, vendorWork: v.vendor.work,
       quotedAmount: f?.quotedAmount ?? 0, advancePaid: f?.advancePaid ?? 0,
       totalPaid: f?.totalPaid ?? 0, closed: f?.closed ?? false,
       paymentMode: f?.paymentMode ?? "NOTA", notes: f?.notes ?? ""
     };
   });
+  /* Taking a vendor off an event leaves what was agreed and paid behind. It still counts on the
+     Finance page, so it has to be seen here too. */
+  const linkedIds = new Set(linkedVendors.map((v) => v.vendorId));
+  const allEventVendors = [
+    ...linkedVendors,
+    ...finances
+      .filter((f) => !linkedIds.has(f.vendorId) && f.quotedAmount + f.advancePaid + f.totalPaid > 0)
+      .map((f) => ({ ...f, gone: true }))
+  ];
 
   const totalQuoted = allEventVendors.reduce((s, v) => s + v.quotedAmount, 0);
   const totalAdvance = allEventVendors.reduce((s, v) => s + v.advancePaid, 0);
   const totalPaidAll = allEventVendors.reduce((s, v) => s + v.totalPaid, 0);
   const totalBalance = totalQuoted - totalPaidAll;
-  /* A deleted expense stays in the table below but is nobody's money, so it is out of this total. */
-  const liveClaims = countedClaims<any>(ev.claims ?? []);
-  const totalClaims = claimsTotal(liveClaims);
 
   const totalSanctioned = sanctions.reduce((s, r) => s + r.sanctionedAmount, 0);
   // Team members not yet sanctioned (for the add dropdown)
@@ -400,7 +466,7 @@ export default function AccountantEventDetailPage() {
       </div>
 
       {/* ── Vendor Finance Section ── */}
-      {ev.vendors.length > 0 && (
+      {allEventVendors.length > 0 && (
         <section className="panel" style={{ marginTop: 16 }}>
           <div className="panel-header claims-header">
             <div>
@@ -440,7 +506,10 @@ export default function AccountantEventDetailPage() {
                     const mColor = paymentModeColor(v.paymentMode);
                     return (
                       <tr key={v.vendorId} style={v.closed ? { opacity: 0.6 } : {}}>
-                        <td><strong>{v.vendorName}</strong></td>
+                        <td>
+                          <strong>{v.vendorName}</strong>
+                          {v.gone ? <div className="cell-meta">No longer on this event</div> : null}
+                        </td>
                         <td className="muted">{v.vendorWork}</td>
                         <td className="amount-cell">{v.quotedAmount > 0 ? cur(v.quotedAmount) : "—"}</td>
                         <td className="amount-cell">{v.advancePaid > 0 ? cur(v.advancePaid) : "—"}</td>
@@ -465,15 +534,16 @@ export default function AccountantEventDetailPage() {
                               Edit
                             </button>
                             {!v.closed ? (
-                              <button className="finance-close-btn" type="button" onClick={() => closeVendorPayment(v.vendorId)}>
-                                Close
+                              <button className="finance-close-btn" type="button" disabled={closingId !== null} onClick={() => setVendorClosed(v.vendorId, true)}>
+                                {closingId === v.vendorId ? "Closing…" : "Close"}
                               </button>
                             ) : (
-                              <button className="finance-edit-btn" type="button" onClick={() => reopenVendorPayment(v.vendorId)}>
-                                Reopen
+                              <button className="finance-edit-btn" type="button" disabled={closingId !== null} onClick={() => setVendorClosed(v.vendorId, false)}>
+                                {closingId === v.vendorId ? "Reopening…" : "Reopen"}
                               </button>
                             )}
                           </div>
+                          {!financeEditId && problemRow === v.vendorId ? problemLine("vendors") : null}
                         </td>
                       </tr>
                     );
@@ -548,7 +618,7 @@ export default function AccountantEventDetailPage() {
                           <button className="finance-edit-btn" type="button" onClick={() => openSanctionEdit(s.userId)}>
                             Edit
                           </button>
-                          <button className="finance-close-btn" type="button" onClick={() => deleteSanction(s.userId)}>
+                          <button className="finance-close-btn" type="button" onClick={() => { setProblem(null); setRemoving(s); }}>
                             Remove
                           </button>
                         </div>
@@ -570,57 +640,24 @@ export default function AccountantEventDetailPage() {
         </div>
       </section>
 
-      {/* Expense Claims summary */}
-      <section className="panel" style={{ marginTop: 16 }}>
-        <div className="panel-header claims-header">
-          <h2>Expense Claims</h2>
-          <span className="muted">{liveClaims.length} claim{liveClaims.length !== 1 ? "s" : ""} · {cur(totalClaims)}</span>
-        </div>
-        <div className="panel-body">
-          {(ev.claims ?? []).length === 0 ? (
-            <div className="empty-state">No expense claims filed for this event.</div>
-          ) : (
-            <div className="table-wrap">
-              <table className="claims-table">
-                <thead>
-                  <tr><th>Filed By</th><th>Status</th><th>Items</th><th>Total Amount</th><th>Date</th></tr>
-                </thead>
-                <tbody>
-                  {(ev.claims ?? []).map((claim: any) => {
-                    const total = (claim.items ?? []).reduce((s: number, i: any) => s + i.amount, 0);
-                    const statusLabel = claimStatusLabel(claim);
-                    const statusClass = claim.status === "ACTIVE" ? "active" : "inactive";
-                    return (
-                      <tr key={claim.id} className={claim.deletedAt ? "claim-deleted" : undefined}>
-                        <td>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <span className="avatar" style={{ width: 28, height: 28, fontSize: 11 }}>{claim.user.name.charAt(0)}</span>
-                            <div>
-                              <strong className="claim-strike">{claim.user.name}</strong>
-                              <div className="muted">{claim.user.designation}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td><span className={`status-pill ${statusClass}`}>{statusLabel}</span></td>
-                        <td>{(claim.items ?? []).length} item{(claim.items ?? []).length !== 1 ? "s" : ""}</td>
-                        <td style={{ fontWeight: 600 }}><span className="claim-strike">{cur(total)}</span></td>
-                        <td className="muted">{fmt(claim.createdAt)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </section>
+      <EventClaims eventId={ev.id} />
+
+      {removing ? (
+        <RemoveSanctionDialog
+          row={removing}
+          busy={sanctionSaving}
+          problem={problemLine("sanctions")}
+          onRemove={() => deleteSanction(removing)}
+          onClose={() => setRemoving(null)}
+        />
+      ) : null}
 
       {/* Finance Edit Modal */}
       {financeEditId && ev && (
         <div className="modal-overlay" role="dialog" aria-modal="true">
           <div className="modal-card" style={{ maxWidth: 440 }}>
             <h3>Update Vendor Finance</h3>
-            <p className="muted">{ev.vendors.find((v) => v.vendor.id === financeEditId)?.vendor.companyName ?? "Vendor"}</p>
+            <p className="muted">{allEventVendors.find((v) => v.vendorId === financeEditId)?.vendorName ?? "Vendor"}</p>
 
             <label className="auth-label" htmlFor="fin-quoted">Total Negotiated (₹)</label>
             <input id="fin-quoted" className="input" type="number" min="0" step="1"
@@ -659,6 +696,7 @@ export default function AccountantEventDetailPage() {
               onChange={(e) => setFinanceForm((p) => ({ ...p, notes: e.target.value }))}
               placeholder="Optional notes" />
 
+            {problemLine("vendors")}
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setFinanceEditId(null)}>Cancel</button>
               <button className="btn-primary" type="button" onClick={saveFinance} disabled={financeSaving}>
@@ -705,6 +743,7 @@ export default function AccountantEventDetailPage() {
               onChange={(e) => setSanctionForm((p) => ({ ...p, notes: e.target.value }))}
               placeholder="Optional notes" />
 
+            {problemLine("sanctions")}
             <div className="modal-actions">
               <button className="btn-outline hover-text" type="button" onClick={() => setSanctionEditId(null)}>Cancel</button>
               <button className="btn-primary" type="button" onClick={saveSanction}

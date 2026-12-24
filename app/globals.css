@@ -139,7 +139,7 @@ strong { font-weight: 600; color: var(--ink); }
 .kanban-card-amount,
 .bd-leader-count,
 .sales-pipeline-item strong,
-.finance-card .profit,
+.claim-money,
 .record-value,
 .mono {
   font-family: var(--font-mono), ui-monospace, monospace;
@@ -153,6 +153,12 @@ strong { font-weight: 600; color: var(--ink); }
   outline: 2px solid var(--red);
   outline-offset: 2px;
   border-radius: 2px;
+}
+
+/* Given the focus by code when what had it is gone, never reached with the keyboard. A ring
+   around the whole page would only look like a fault. */
+main:focus-visible {
+  outline: none;
 }
 
 /* Scrollbars */
@@ -979,25 +985,6 @@ strong { font-weight: 600; color: var(--ink); }
 .team-table tbody tr:last-child td { border-bottom: none; }
 
 /* ── Finance ───────────────────────────────────────────────── */
-
-.finance-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 12px;
-}
-
-.finance-card {
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-lg);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.finance-card h3 { font-size: 15px; }
-.finance-card .profit { font-weight: 500; color: var(--ink); }
 
 .finance-table .amount-cell { font-weight: 500; }
 .finance-table .balance-cell { font-weight: 500; color: var(--red); }

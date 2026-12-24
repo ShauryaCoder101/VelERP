@@ -60,6 +60,8 @@ const toEntry = (artist: Artist): DirectoryEntry => ({
 export default function ArtistOnboardingPage() {
   const [artists, setArtists] = useState<Artist[]>([]);
   const [loading, setLoading] = useState(true);
+  /* A list that failed to load must not read as "No onboarded artists yet". */
+  const [failed, setFailed] = useState(false);
   /* Who is signed in. This page used to credit every artist and rating to one fixed name. */
   const [userName, setUserName] = useState("");
   const directory = useDirectory(artists, toEntry, ARTIST_KINDS);
@@ -79,10 +81,12 @@ export default function ArtistOnboardingPage() {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    const loadArtists = async () => {
+  const loadArtists = async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
       const response = await fetch("/api/artists");
-      if (!response.ok) { setLoading(false); return; }
+      if (!response.ok) throw new Error("not loaded");
       const data = await response.json();
       const mapped = data.map((artist: any) => ({
         id: artist.id,
@@ -105,9 +109,15 @@ export default function ArtistOnboardingPage() {
         }))
       }));
       setArtists(mapped);
+    } catch {
+      setFailed(true);
+    } finally {
       setLoading(false);
-    };
-    loadArtists().catch(() => setLoading(false));
+    }
+  };
+
+  useEffect(() => {
+    loadArtists();
   }, []);
 
   const ratingTarget = useMemo(
@@ -290,18 +300,34 @@ export default function ArtistOnboardingPage() {
                 </tr>
               </thead>
               <tbody>
-                {loading ? (
+                {/* Above the rows, not instead of them: one added after a failed load must still
+                    show, or it looks unsaved and gets added twice. */}
+                {failed ? (
+                  <tr>
+                    <td colSpan={11}>
+                      <div className="empty-state" role="alert">
+                        <p>The {artists.length > 0 ? "other " : ""}artists could not be loaded.</p>
+                        <button className="btn-outline hover-text" type="button" onClick={loadArtists}>
+                          Try again
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
+                {loading && artists.length === 0 ? (
                   <tr>
                     <td colSpan={11}>
                       <div className="empty-state">Loading artists…</div>
                     </td>
                   </tr>
                 ) : artists.length === 0 ? (
-                  <tr>
-                    <td colSpan={11}>
-                      <div className="empty-state">No onboarded artists yet.</div>
-                    </td>
-                  </tr>
+                  failed ? null : (
+                    <tr>
+                      <td colSpan={11}>
+                        <div className="empty-state">No onboarded artists yet.</div>
+                      </td>
+                    </tr>
+                  )
                 ) : directory.shown.length === 0 ? (
                   <tr>
                     <td colSpan={11}>

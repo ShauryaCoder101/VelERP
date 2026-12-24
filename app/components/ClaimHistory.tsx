@@ -1,18 +1,8 @@
 "use client";
 
-import type { ClaimFile, ClaimHistoryEntry } from "../../lib/claims";
+import { stampTime, type ClaimFile, type ClaimHistoryEntry } from "../../lib/claims";
 import BillButtons from "./BillButtons";
 import "./claims.css";
-
-const atText = (at: string) =>
-  new Date(at).toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit"
-  });
 
 /** What has happened to a claim since it was filed. Shows nothing for one nobody has touched. */
 export default function ClaimHistory({
@@ -33,7 +23,7 @@ export default function ClaimHistory({
           <li key={entry.id}>
             {entry.change}
             <div className="muted">
-              {entry.by ?? "Someone"} · {atText(entry.at)}
+              {entry.by ?? "Someone"} · {stampTime(entry.at)}
             </div>
           </li>
         ))}

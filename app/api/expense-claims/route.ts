@@ -8,10 +8,17 @@ export async function GET(request: Request) {
   const { id: userId, role } = await getRequestUser(request);
   if (!userId) return new Response("Forbidden", { status: 403 });
 
-  /* ?mine=1 is a person's own record. Without it, whoever approves expenses gets everybody's. */
-  const mine = new URL(request.url).searchParams.get("mine") === "1";
+  /* ?mine=1 is a person's own record. Without it, whoever approves expenses gets everybody's.
+     ?event=<id> narrows either one to a single event. */
+  const params = new URL(request.url).searchParams;
   const isManager = requireMinLevel(role, 2) || role === "Accountant";
-  return Response.json(await loadClaims(isManager && !mine ? {} : { userId }));
+  const eventId = params.get("event");
+  return Response.json(
+    await loadClaims({
+      ...(isManager && params.get("mine") !== "1" ? {} : { userId }),
+      ...(eventId ? { eventId } : {})
+    })
+  );
 }
 
 type ItemInput = { eventName: string; location: string; type: string; date: Date; amount: number };

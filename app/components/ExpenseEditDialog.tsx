@@ -165,7 +165,7 @@ export default function ExpenseEditDialog({
           /* "general" is the presign route's own fallback folder, for the rare claim
              whose event has been removed. */
           (await uploadClaimFile(file, eventId || "general", (percent) =>
-            setPct((prev) => ({ ...prev, [file.name]: percent }))
+            setPct((prev) => ({ ...prev, [fileKey(file)]: percent }))
           ));
         if (!uploaded) {
           setPct({});
@@ -324,8 +324,8 @@ export default function ExpenseEditDialog({
                 <li key={fileKey(file)}>
                   <span>
                     {file.name}
-                    {pct[file.name] !== undefined && pct[file.name] < 100 ? (
-                      <span className="muted"> · uploading {pct[file.name]}%</span>
+                    {pct[fileKey(file)] < 100 ? (
+                      <span className="muted"> · uploading {pct[fileKey(file)]}%</span>
                     ) : null}
                   </span>
                   <button type="button" className="link-button hover-text" disabled={busy} onClick={() => dropAdded(file)}>

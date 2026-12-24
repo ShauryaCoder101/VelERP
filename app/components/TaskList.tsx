@@ -17,6 +17,7 @@ import {
   type TaskStatus
 } from "../../lib/tasks";
 import { newClientId } from "../../lib/client-id";
+import { downloadCsv } from "../../lib/csv";
 import { useSubmitLock } from "../../lib/use-submit-lock";
 import { EventPicker, PeoplePicker, type EventChoice } from "./TaskPickers";
 import TaskPasteDialog from "./TaskPasteDialog";
@@ -56,14 +57,8 @@ const comebackText = (task: TaskRow, day: string, today: string) => {
   return task.reappearOn === addDays(day, 1) ? "Back tomorrow" : `Back on ${niceDay(task.reappearOn, today)}`;
 };
 
-/* Excel reads a leading =, +, - or @ as a formula. */
-const csvCell = (value: string) => {
-  const safe = /^[=+\-@\t]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
-};
-
-const download = (tasks: TaskRow[], day: string) => {
-  const rows = [
+const download = (tasks: TaskRow[], day: string) =>
+  downloadCsv(`tasks-${day}`, [
     ["Event", "Task", "POC", "Deadline", "Status", "Note", "Added by"],
     ...tasks.map((task) => [
       task.eventName,
@@ -74,17 +69,7 @@ const download = (tasks: TaskRow[], day: string) => {
       task.note ?? "",
       task.createdBy.name
     ])
-  ];
-  const body = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob([`\ufeff${body}`], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `tasks-${day}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+  ]);
 
 export default function TaskList({ start }: { start: TaskStart }) {
   /* Empty means today, so a page left open overnight asks for the new day when it reloads. */

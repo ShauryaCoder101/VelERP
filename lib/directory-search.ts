@@ -55,12 +55,16 @@ export const normalize = (value: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/* The part of a link that says whose it is. "instagram.com" itself must not be searched:
-   it contains "agra" and "ram", so those would find every artist with an Instagram link. */
+const SOCIAL_SITE = /^(?:[\w-]+\.)*(?:instagram|facebook|fb|youtube|youtu|twitter|x|linkedin|threads|tiktok|snapchat|telegram|t|spotify|soundcloud|linktr)\.(?:com|net|be|me|ee)$/i;
+
+/* The part of a link that says whose it is: their own site, or their page on a shared one.
+   "instagram.com" itself must not be searched: it contains "agra" and "ram", so those would
+   find every artist with an Instagram link. */
 export const linkText = (value: string) =>
-  value.replace(/(?:https?:\/\/|www\.)\S*|[\w-]+(?:\.[\w-]+)+\/\S*/gi, (url) => {
+  value.replace(/(?:https?:\/\/|www\.)\S*|[\w-]+(?:\.[\w-]+)+(?:\/\S*)?/gi, (url) => {
     const [host, ...path] = url.replace(/^https?:\/\//i, "").replace(/[?#].*$/, "").split("/");
-    return path.join("/") || host.replace(/^www\./i, "");
+    const page = path.join("/");
+    return SOCIAL_SITE.test(host) ? page : `${host.replace(/^www\./i, "")} ${page}`.trim();
   });
 
 /* ── Places ─────────────────────────────────────────────────────────────── */
@@ -310,7 +314,8 @@ const matchesHidden = (item: Indexed, word: string) =>
 const matchesPhone = (item: Indexed, word: string) => /^\d[\d-]{3,}$/.test(word) && item.digits.includes(word.replace(/-/g, ""));
 
 const matchesQuery = (item: Indexed, query: string) => {
-  const text = normalize(linkText(query));
+  /* A site typed on its own is still searched for, or it would match every artist. */
+  const text = normalize(linkText(query)) || normalize(query);
   if (!text) return true;
   /* A phone number is one thing however it is spaced: "+91 98765-43210". The country code
      is dropped because most numbers here were saved without it. */

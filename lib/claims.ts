@@ -43,6 +43,18 @@ export const claimsTotal = (claims: Counted[]) => countedClaims(claims).reduce((
 export const claimStatusLabel = (claim: { status: string; deletedAt?: string | Date | null }) =>
   claim.deletedAt ? "Deleted" : claim.status === "ACTIVE" ? "Approved" : "Pending";
 
+export type ClaimBucket = "pending" | "approved" | "deleted";
+
+export const claimBucket = (claim: ClaimRecord): ClaimBucket =>
+  claim.deletedAt ? "deleted" : claim.status === "ACTIVE" ? "approved" : "pending";
+
+/** The event a claim is against, falling back to the name stored on the item. */
+export const claimEventName = (claim: ClaimRecord) =>
+  claim.event?.eventName || claim.items.find((item) => item.eventName.trim())?.eventName.trim() || "—";
+
+/** The short number people quote for a claim. */
+export const claimRef = (claim: { id: string }) => claim.id.slice(0, 8).toUpperCase();
+
 export const rupees = (amount: number) =>
   `₹${amount.toLocaleString("en-IN", {
     minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
@@ -57,18 +69,73 @@ export const claimDay = (date: string | Date) =>
 export const stampDay = (at: string | Date) =>
   new Date(at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
 
+export const stampTime = (at: string | Date) =>
+  new Date(at).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit"
+  });
+
+/** Everything about a claim that a search box looks through. */
+export const claimText = (claim: ClaimRecord) =>
+  [
+    claimRef(claim),
+    claim.user.name,
+    claim.user.email,
+    claimEventName(claim),
+    claim.event?.companyName ?? "",
+    ...claim.items.map((item) => `${item.type} ${item.location} ${item.amount} ${rupees(item.amount)} ${claimDay(item.date)}`),
+    claimAmount(claim),
+    rupees(claimAmount(claim))
+  ].join(" ");
+
+/** Every word typed has to be there, in any order. */
+export const hasWords = (text: string, typed: string) => {
+  const within = text.toLowerCase();
+  return typed
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => within.includes(word));
+};
+
 /* ── The history, in words ────────────────────────────────── */
 
 export const APPROVED = "Approved";
 export const SET_BACK = "Set back to Pending";
 export const DELETED = "Deleted";
-export const eventDeletedText = (eventName: string) => `Event ${eventName} was deleted. This expense was kept`;
+const EVENT_GONE = " was deleted. This expense was kept";
+export const eventDeletedText = (eventName: string) => `Event ${eventName}${EVENT_GONE}`;
+
+export type ChangeKind = "filed" | "edited" | "approved" | "back" | "deleted" | "event";
+
+export const changeKind = (change: string): ChangeKind => {
+  if (change === APPROVED) return "approved";
+  if (change === SET_BACK) return "back";
+  if (change === DELETED) return "deleted";
+  return change.endsWith(EVENT_GONE) ? "event" : "edited";
+};
 
 /** Somebody corrected this claim after filing it, as opposed to it being approved or deleted. */
-export const wasEdited = (history: { change: string }[]) =>
-  history.some(
-    ({ change }) => ![APPROVED, SET_BACK, DELETED].includes(change) && !change.endsWith("This expense was kept")
-  );
+export const wasEdited = (history: { change: string }[]) => history.some(({ change }) => changeKind(change) === "edited");
+
+export type ClaimChange = { id: string; at: string; by: string; kind: ChangeKind; change: string; claim: ClaimRecord };
+
+/** Everything that has happened to any of these claims, newest first. Filing one has no line
+    of its own in the history, so it is read off the claim. */
+export const claimChanges = (claims: ClaimRecord[]): ClaimChange[] =>
+  claims
+    .flatMap((claim): ClaimChange[] => [
+      ...claim.history.map(({ id, at, by, change }) => ({ id, at, by: by ?? "Someone", kind: changeKind(change), change, claim })),
+      { id: `${claim.id}-filed`, at: claim.submittedAt, by: claim.user.name, kind: "filed", change: "Filed", claim }
+    ])
+    .sort((a, b) => b.at.localeCompare(a.at));
+
+/** Who approved a claim and when. Null for one approved before changes were recorded. */
+export const approvalOf = (claim: ClaimRecord) =>
+  claim.status === "ACTIVE" ? claim.history.find((entry) => entry.change === APPROVED) ?? null : null;
 
 type ItemValues = { id: string; location: string; type: string; date: Date; amount: number };
 

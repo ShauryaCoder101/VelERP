@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type EventCard = {
@@ -59,11 +59,13 @@ export default function AccountantEventsPage() {
   const router = useRouter();
   const [events, setEvents] = useState<EventCard[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     setLoading(true);
+    setFailed(false);
     fetch("/api/events")
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("not loaded"))))
       .then((evData) => {
         setEvents(evData.map((e: any) => ({
           id: e.id,
@@ -78,8 +80,15 @@ export default function AccountantEventsPage() {
         })));
         setLoading(false);
       })
-      .catch(() => setLoading(false));
+      .catch(() => {
+        setFailed(true);
+        setLoading(false);
+      });
   }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const grouped = useMemo(() => {
     const map: Record<string, EventCard[]> = {};
@@ -105,6 +114,13 @@ export default function AccountantEventsPage() {
           <SkeletonCards />
           <SkeletonCards />
         </>
+      ) : failed ? (
+        <div className="empty-state" role="alert">
+          <p>The events could not be loaded.</p>
+          <button className="btn-outline hover-text" type="button" onClick={load}>
+            Try again
+          </button>
+        </div>
       ) : (
         <>
           {PHASE_ORDER.map((phase) => {

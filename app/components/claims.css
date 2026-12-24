@@ -140,6 +140,10 @@
   vertical-align: top;
 }
 
+.claim-mine-table .cell-meta {
+  display: block;
+}
+
 .claim-date {
   white-space: nowrap;
 }
@@ -153,6 +157,179 @@
 .claim-row-actions button {
   padding: 4px 11px;
   font-size: 12.5px;
+}
+
+/* ── The approver's screens ────────────────────────────────── */
+
+.claim-ref {
+  font-variant-numeric: tabular-nums;
+}
+
+.claim-refused {
+  margin-top: 6px;
+  min-width: 180px;
+}
+
+.claim-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.claim-refresh {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.claim-refresh button {
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+
+.claim-filters {
+  display: grid;
+  grid-template-columns: 2fr repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px 12px;
+}
+
+.claim-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* A date box is naturally a little taller than the others in its row. */
+.claim-filters .input {
+  height: 38px;
+}
+
+.claim-filters .link-button {
+  justify-self: start;
+}
+
+.claim-group-sum {
+  text-align: right;
+}
+
+.claim-group-sum strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.claim-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 16px;
+}
+
+.claim-note {
+  padding: 12px 18px;
+  border-top: 1px solid var(--rule);
+  font-size: 12.5px;
+}
+
+/* What kind of change it was. Red is kept for the ones that take something away. */
+.claim-kind {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-body);
+  white-space: nowrap;
+}
+
+.claim-kind-filed {
+  color: var(--ink-soft);
+}
+
+.claim-kind-approved {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+.claim-kind-deleted,
+.claim-kind-event {
+  background: var(--red-wash);
+  border-color: var(--red-rule);
+  color: var(--red-deep);
+}
+
+.claim-details {
+  margin-top: 4px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+
+.claims-table .claim-money {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.claims-table th.claim-money {
+  white-space: normal;
+}
+
+.claim-total td {
+  font-weight: 600;
+}
+
+/* A short list on the accountant's dashboard. */
+.claim-brief {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.claim-brief li {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.claim-brief li:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.claim-brief li:last-child {
+  padding-bottom: 0;
+}
+
+.claim-brief li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.claim-brief-end {
+  flex: none;
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .claim-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .claim-filter-search {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ── Editing one expense ───────────────────────────────────── */
@@ -253,4 +430,35 @@
 
 .claim-edit-strike {
   text-decoration: line-through;
+}
+
+/* Sized to the card: a total in lakhs with paise is wider than half a phone, and the grid
+   cuts off what does not fit. */
+.claim-stats .stat-card {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.claim-stats .stat-value {
+  font-size: clamp(15px, 10.2cqw, 25px);
+  overflow-wrap: anywhere;
+}
+
+/* Four in a row or two by two, never three and one left over. */
+.stats-grid.claim-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1000px) {
+  .stats-grid.claim-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .claim-stats .stat-card:nth-child(odd) { border-left: none; }
+  .claim-stats .stat-card:nth-child(n + 3) { border-top: 1px solid var(--rule); }
+}
+
+.claim-heading {
+  scroll-margin-top: 76px;
+}
+
+.claim-heading:focus-visible {
+  outline: none;
 }
