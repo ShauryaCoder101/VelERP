@@ -1404,17 +1404,6 @@ select[multiple].input { min-height: 120px; background-image: none; }
 
 .rating-button:hover { border-color: var(--ink); color: var(--ink); }
 
-.checkbox-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 160px;
-  overflow-y: auto;
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--r);
-  padding: 8px 10px;
-}
-
 .checkbox-option {
   display: flex;
   align-items: center;

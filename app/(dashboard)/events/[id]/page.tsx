@@ -6,9 +6,11 @@ import Link from "next/link";
 import EventMedia from "../../../components/EventMedia";
 import EventArtifacts from "../../../components/EventArtifacts";
 import BillButtons from "../../../components/BillButtons";
+import PickList from "../../../components/PickList";
 import { normalizeRole } from "../../../../lib/rbac";
 import { isManagingDirector } from "../../../../lib/event-artifacts";
 import { decodeEventUploads } from "../../../../lib/event-uploads-wire";
+import { loadEventChoices, type EventChoices } from "../../../../lib/event-choices";
 import { claimAmount, claimStatusLabel, claimsTotal, countedClaims } from "../../../../lib/claims";
 import "../../../components/claims.css";
 
@@ -71,10 +73,6 @@ type EventDetail = {
   claims: ClaimItem[];
   finances: any[];
 };
-
-type VendorOption = { id: string; companyName: string };
-type ArtistOption = { id: string; name: string };
-type TeamOption = { id: string; name: string; designation: string; inactive?: boolean };
 
 const phaseLabel = (p: string) => {
   const map: Record<string, string> = {
@@ -147,13 +145,13 @@ export default function EventDetailPage() {
 
   const [currentUser, setCurrentUser] = useState<{ id: string; role: string } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
-  const [allVendors, setAllVendors] = useState<VendorOption[]>([]);
-  const [allArtists, setAllArtists] = useState<ArtistOption[]>([]);
-  const [allTeam, setAllTeam] = useState<TeamOption[]>([]);
+  const [choices, setChoices] = useState<EventChoices>({ team: [], vendors: [], artists: [] });
+  const [choicesState, setChoicesState] = useState<"loading" | "ready" | "failed">("loading");
   const [editVendorIds, setEditVendorIds] = useState<string[]>([]);
   const [editArtistIds, setEditArtistIds] = useState<string[]>([]);
   const [editTeamIds, setEditTeamIds] = useState<string[]>([]);
   const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState(false);
 
   // Finance state
@@ -237,41 +235,53 @@ export default function EventDetailPage() {
     ev.teamMembers.some((tm) => tm.user.id === currentUser.id)
   );
 
+  const loadChoices = () => {
+    if (!ev) return;
+    setChoicesState("loading");
+    loadEventChoices()
+      .then((loaded) => {
+        /* Anyone already on this event has to get a checkbox even if they have left the
+           company, otherwise their id sits in editTeamIds with nothing to render it and
+           nobody can take them off. New picks are still limited to active staff, since
+           only the event's own members are added here. */
+        const active = new Set(loaded.team.map((t) => t.id));
+        const departed = ev.teamMembers
+          .filter((tm) => !active.has(tm.user.id))
+          .map((tm) => ({ id: tm.user.id, name: tm.user.name, note: "No longer with the company" }));
+        setChoices({ ...loaded, team: [...loaded.team, ...departed] });
+        setChoicesState("ready");
+      })
+      .catch(() => setChoicesState("failed"));
+  };
+
   const openEdit = () => {
     if (!ev) return;
     setEditVendorIds(ev.vendors.map((v) => v.vendor.id));
     setEditArtistIds(ev.artists.map((a) => a.artist.id));
     setEditTeamIds(ev.teamMembers.map((t) => t.user.id));
-    Promise.all([
-      fetch("/api/vendors").then((r) => r.json()).then((d: any[]) => setAllVendors(d.map((v) => ({ id: v.id, companyName: v.companyName })))),
-      fetch("/api/artists").then((r) => r.json()).then((d: any[]) => setAllArtists(d.map((a) => ({ id: a.id, name: a.name })))),
-      fetch("/api/team").then((r) => r.json()).then((d: any[]) => {
-        const active: TeamOption[] = d.map((t) => ({ id: t.id, name: t.name, designation: t.designation }));
-        const activeIds = new Set(active.map((t) => t.id));
-        /* Anyone already on this event has to get a checkbox even if they have left the
-           company, otherwise their id sits in editTeamIds with nothing to render it and
-           saving the form silently drops them from the roster. New picks are still
-           limited to active staff, since only the event's own members are added here. */
-        const departed: TeamOption[] = ev.teamMembers
-          .filter((tm) => !activeIds.has(tm.user.id))
-          .map((tm) => ({ id: tm.user.id, name: tm.user.name, designation: tm.user.designation, inactive: true }));
-        setAllTeam([...active, ...departed]);
-      })
-    ]).catch(() => {});
+    setEditError("");
+    loadChoices();
     setEditOpen(true);
   };
 
   const saveEdit = async () => {
     if (!ev) return;
     setEditSaving(true);
-    const res = await fetch(`/api/events/${ev.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ vendorIds: editVendorIds, artistIds: editArtistIds, teamMemberIds: editTeamIds })
-    });
+    setEditError("");
+    let failed = "";
+    try {
+      const res = await fetch(`/api/events/${ev.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vendorIds: editVendorIds, artistIds: editArtistIds, teamMemberIds: editTeamIds })
+      });
+      if (!res.ok) failed = (await res.text()) || "Could not save these changes. Try again.";
+    } catch {
+      failed = "Could not reach the server. Check your connection and press Save Changes again.";
+    }
     setEditSaving(false);
-    if (!res.ok) {
-      alert((await res.text()) || "Failed to save event");
+    if (failed) {
+      setEditError(failed);
       return;
     }
     setEditOpen(false);
@@ -938,51 +948,53 @@ export default function EventDetailPage() {
 
       {editOpen && (
         <div className="modal-overlay" role="dialog" aria-modal="true">
-          <div className="modal-card" style={{ maxWidth: 520, maxHeight: "80vh", overflowY: "auto" }}>
+          <div className="modal-card" style={{ maxWidth: 640 }}>
             <h3>Edit Event — Vendors, Artists & Team</h3>
 
-            <label className="auth-label">Vendors</label>
-            <div className="checkbox-list">
-              {allVendors.map((v) => (
-                <label key={v.id} className="checkbox-option">
-                  <input type="checkbox" checked={editVendorIds.includes(v.id)}
-                    onChange={(e) => setEditVendorIds(e.target.checked ? [...editVendorIds, v.id] : editVendorIds.filter((x) => x !== v.id))} />
-                  {v.companyName}
-                </label>
-              ))}
-              {allVendors.length === 0 && <span className="muted">No vendors available</span>}
-            </div>
+            <PickList
+              label="Vendors"
+              many="vendors"
+              searchHint="Search by name, work or place"
+              options={choices.vendors}
+              value={editVendorIds}
+              onChange={setEditVendorIds}
+              state={choicesState}
+              onRetry={loadChoices}
+              disabled={editSaving}
+            />
 
-            <label className="auth-label">Artists</label>
-            <div className="checkbox-list">
-              {allArtists.map((a) => (
-                <label key={a.id} className="checkbox-option">
-                  <input type="checkbox" checked={editArtistIds.includes(a.id)}
-                    onChange={(e) => setEditArtistIds(e.target.checked ? [...editArtistIds, a.id] : editArtistIds.filter((x) => x !== a.id))} />
-                  {a.name}
-                </label>
-              ))}
-              {allArtists.length === 0 && <span className="muted">No artists available</span>}
-            </div>
+            <PickList
+              label="Artists"
+              many="artists"
+              searchHint="Search by name, category or place"
+              options={choices.artists}
+              value={editArtistIds}
+              onChange={setEditArtistIds}
+              state={choicesState}
+              onRetry={loadChoices}
+              disabled={editSaving}
+            />
 
-            <label className="auth-label">Team Members</label>
-            <div className="checkbox-list">
-              {allTeam.map((t) => (
-                <label key={t.id} className="checkbox-option">
-                  <input type="checkbox" checked={editTeamIds.includes(t.id)}
-                    onChange={(e) => setEditTeamIds(e.target.checked ? [...editTeamIds, t.id] : editTeamIds.filter((x) => x !== t.id))} />
-                  {t.name} ({t.designation})
-                  {t.inactive ? <span className="muted"> — no longer with the company</span> : null}
-                </label>
-              ))}
-              {allTeam.length === 0 && <span className="muted">No team members available</span>}
-            </div>
+            <PickList
+              label="Team Members"
+              many="team members"
+              searchHint="Search by name or designation"
+              options={choices.team}
+              value={editTeamIds}
+              onChange={setEditTeamIds}
+              state={choicesState}
+              onRetry={loadChoices}
+              disabled={editSaving}
+            />
 
-            <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setEditOpen(false)}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={saveEdit} disabled={editSaving}>
-                {editSaving ? "Saving…" : "Save Changes"}
-              </button>
+            <div className="modal-foot">
+              {editError && <p className="modal-foot-error" role="alert">{editError}</p>}
+              <div className="modal-actions">
+                <button className="btn-outline hover-text" type="button" onClick={() => setEditOpen(false)} disabled={editSaving}>Cancel</button>
+                <button className="btn-primary" type="button" onClick={saveEdit} disabled={editSaving}>
+                  {editSaving ? "Saving…" : "Save Changes"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

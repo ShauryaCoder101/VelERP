@@ -4,10 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSubmitLock } from "../../../lib/use-submit-lock";
 import { newClientId } from "../../../lib/client-id";
-
-type VendorSummary = { id: string; companyName: string };
-type ArtistSummary = { id: string; name: string };
-type TeamSummary = { id: string; name: string; designation: string };
+import { loadEventChoices, type EventChoices } from "../../../lib/event-choices";
+import PickList from "../../components/PickList";
 
 type EventCard = {
   id: string;
@@ -95,9 +93,7 @@ export default function EventsPage() {
   const router = useRouter();
   const [events, setEvents] = useState<EventCard[]>([]);
   const [loading, setLoading] = useState(true);
-  const [vendors, setVendors] = useState<VendorSummary[]>([]);
-  const [artists, setArtists] = useState<ArtistSummary[]>([]);
-  const [team, setTeam] = useState<TeamSummary[]>([]);
+  const [choices, setChoices] = useState<EventChoices>({ team: [], vendors: [], artists: [] });
   const [addOpen, setAddOpen] = useState(false);
   /* The three pickers are only needed once the Add Event form is open, and each list is
      its own round trip to a database a continent away — keep them off first paint. */
@@ -135,17 +131,13 @@ export default function EventsPage() {
   const loadPickers = () => {
     if (pickersLoaded || pickersLoading) return;
     setPickersLoading(true);
-    Promise.all([
-      fetch("/api/vendors").then((r) => r.json()),
-      fetch("/api/artists").then((r) => r.json()),
-      fetch("/api/team").then((r) => r.json())
-    ]).then(([vData, aData, tData]) => {
-      setVendors(vData.map((v: any) => ({ id: v.id, companyName: v.companyName })));
-      setArtists(aData.map((a: any) => ({ id: a.id, name: a.name })));
-      setTeam(tData.map((t: any) => ({ id: t.id, name: t.name, designation: t.designation })));
-      setPickersLoaded(true);
-      setPickersLoading(false);
-    }).catch(() => setPickersLoading(false));
+    loadEventChoices()
+      .then((loaded) => {
+        setChoices(loaded);
+        setPickersLoaded(true);
+      })
+      .catch(() => {})
+      .finally(() => setPickersLoading(false));
   };
 
   const grouped = useMemo(() => {
@@ -215,12 +207,7 @@ export default function EventsPage() {
       resetForm();
     });
 
-  const toggleMulti = (field: "vendorIds" | "artistIds" | "teamMemberIds", id: string) => {
-    setForm((prev) => ({
-      ...prev,
-      [field]: prev[field].includes(id) ? prev[field].filter((x) => x !== id) : [...prev[field], id]
-    }));
-  };
+  const pickState = pickersLoaded ? "ready" : pickersLoading ? "loading" : "failed";
 
   return (
     <>
@@ -299,7 +286,7 @@ export default function EventsPage() {
 
       {addOpen && (
         <div className="modal-overlay" role="dialog" aria-modal="true">
-          <div className="modal-card" style={{ maxWidth: 520, maxHeight: "90vh", overflowY: "auto" }}>
+          <div className="modal-card" style={{ maxWidth: 640 }}>
             <h3>Add Event</h3>
 
             <label className="auth-label">Event Name</label>
@@ -335,64 +322,50 @@ export default function EventsPage() {
               </div>
             </div>
 
-            <label className="auth-label">Velocity Team Members</label>
-            <div className="checkbox-list">
-              {!pickersLoaded ? (
-                <p className="muted">{pickersLoading ? "Loading…" : "Could not load the team list. Close and reopen this form to try again."}</p>
-              ) : (
-                <>
-                  {team.map((t) => (
-                    <label key={t.id} className="checkbox-option">
-                      <input type="checkbox" checked={form.teamMemberIds.includes(t.id)} onChange={() => toggleMulti("teamMemberIds", t.id)} />
-                      <span>{t.name} <span className="muted">({t.designation})</span></span>
-                    </label>
-                  ))}
-                  {team.length === 0 && <p className="muted">No team members in system yet.</p>}
-                </>
-              )}
-            </div>
+            <PickList
+              label="Velocity Team Members"
+              many="team members"
+              searchHint="Search by name or designation"
+              options={choices.team}
+              value={form.teamMemberIds}
+              onChange={(ids) => setForm((p) => ({ ...p, teamMemberIds: ids }))}
+              state={pickState}
+              onRetry={loadPickers}
+              disabled={saving}
+            />
 
-            <label className="auth-label">Vendors Involved</label>
-            <div className="checkbox-list">
-              {!pickersLoaded ? (
-                <p className="muted">{pickersLoading ? "Loading…" : "Could not load the vendor list. Close and reopen this form to try again."}</p>
-              ) : (
-                <>
-                  {vendors.map((v) => (
-                    <label key={v.id} className="checkbox-option">
-                      <input type="checkbox" checked={form.vendorIds.includes(v.id)} onChange={() => toggleMulti("vendorIds", v.id)} />
-                      <span>{v.companyName}</span>
-                    </label>
-                  ))}
-                  {vendors.length === 0 && <p className="muted">No vendors in system yet.</p>}
-                </>
-              )}
-            </div>
+            <PickList
+              label="Vendors Involved"
+              many="vendors"
+              searchHint="Search by name, work or place"
+              options={choices.vendors}
+              value={form.vendorIds}
+              onChange={(ids) => setForm((p) => ({ ...p, vendorIds: ids }))}
+              state={pickState}
+              onRetry={loadPickers}
+              disabled={saving}
+            />
 
-            <label className="auth-label">Artists Involved</label>
-            <div className="checkbox-list">
-              {!pickersLoaded ? (
-                <p className="muted">{pickersLoading ? "Loading…" : "Could not load the artist list. Close and reopen this form to try again."}</p>
-              ) : (
-                <>
-                  {artists.map((a) => (
-                    <label key={a.id} className="checkbox-option">
-                      <input type="checkbox" checked={form.artistIds.includes(a.id)} onChange={() => toggleMulti("artistIds", a.id)} />
-                      <span>{a.name}</span>
-                    </label>
-                  ))}
-                  {artists.length === 0 && <p className="muted">No artists in system yet.</p>}
-                </>
-              )}
-            </div>
+            <PickList
+              label="Artists Involved"
+              many="artists"
+              searchHint="Search by name, category or place"
+              options={choices.artists}
+              value={form.artistIds}
+              onChange={(ids) => setForm((p) => ({ ...p, artistIds: ids }))}
+              state={pickState}
+              onRetry={loadPickers}
+              disabled={saving}
+            />
 
-            {createError && <p style={{ color: "var(--red)", marginTop: 12 }}>{createError}</p>}
-
-            <div className="modal-actions">
-              <button className="btn-outline hover-text" type="button" onClick={() => setAddOpen(false)} disabled={saving}>Cancel</button>
-              <button className="btn-primary" type="button" onClick={handleCreate} disabled={saving || !form.eventName || !form.companyName || !form.fromDate || !form.toDate}>
-                {saving ? "Saving…" : "Save Event"}
-              </button>
+            <div className="modal-foot">
+              {createError && <p className="modal-foot-error" role="alert">{createError}</p>}
+              <div className="modal-actions">
+                <button className="btn-outline hover-text" type="button" onClick={() => setAddOpen(false)} disabled={saving}>Cancel</button>
+                <button className="btn-primary" type="button" onClick={handleCreate} disabled={saving || !form.eventName || !form.companyName || !form.fromDate || !form.toDate}>
+                  {saving ? "Saving…" : "Save Event"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

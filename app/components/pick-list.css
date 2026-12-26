@@ -1,0 +1,127 @@
+/* Styles owned by PickList.tsx, plus the button bar that long forms keep in view.
+
+   A dialog card is a flex column with a height limit, and anything in it that can scroll
+   may be squashed to nothing to make the rest fit: on a laptop screen the old tick lists
+   came out 18px tall. So the picker never shrinks, and the card scrolls instead. */
+
+.pl {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pl-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.pl-head .auth-label { margin-top: 0; }
+.pl-count { font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+
+.pl-list {
+  max-height: 232px;
+  overflow-y: auto;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--paper);
+}
+
+.pl-tall { height: 232px; }
+
+.pl-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink-body);
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.pl-row:last-child { border-bottom: none; }
+.pl-row:hover { background: var(--gray-50); }
+.pl-row:has(input:checked) { background: var(--red-wash); }
+.pl-row:has(input:disabled) { cursor: not-allowed; }
+
+.pl-row input {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--red);
+  cursor: inherit;
+}
+
+.pl-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+.pl-note {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.pl-says { padding: 12px; font-size: 13px; color: var(--ink-soft); overflow-wrap: anywhere; }
+.pl-again { text-decoration: underline; font-size: inherit; }
+
+.pl-tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.pl-tags li { min-width: 0; max-width: 100%; }
+
+.pl-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-sm);
+  background: var(--gray-50);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-body);
+  transition: border-color var(--t), color var(--t);
+}
+
+.pl-tag:hover:not(:disabled) { border-color: var(--red); color: var(--red-deep); }
+.pl-tag span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Save and Cancel, held at the bottom edge while the form scrolls behind them. The offset and
+   the negative margins undo the card's own 22px padding. */
+.modal-foot {
+  position: sticky;
+  bottom: -22px;
+  z-index: 1;
+  flex-shrink: 0;
+  margin: 6px -22px -22px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+/* Moving through the rows with the keyboard must not leave the current one behind the bar. */
+.modal-card:has(.modal-foot) :is(input, select),
+.pl button { scroll-margin-bottom: 72px; }
+
+.modal-foot .modal-actions { margin-top: 0; }
+.modal-foot-error { margin-bottom: 10px; font-size: 13px; color: var(--red-deep); }
+
+/* Thumbs need a bigger target than a mouse does, and a phone has no room beside the name. */
+@media (pointer: coarse), (max-width: 560px) {
+  .pl-row { padding: 12px; }
+  .pl-tag { padding: 8px 11px; }
+}
+
+@media (max-width: 560px) {
+  .pl-row { flex-wrap: wrap; row-gap: 0; }
+  .pl-name { flex: 1 1 calc(100% - 27px); max-width: calc(100% - 27px); }
+  .pl-note { flex: 1 1 100%; max-width: 100%; padding-left: 27px; }
+}
