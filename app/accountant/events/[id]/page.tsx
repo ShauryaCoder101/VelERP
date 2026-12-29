@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { claimProblem } from "../../../../lib/claims";
+import { phaseColor, phaseLabel } from "../../../../lib/event-phase";
 import { useDialogShell } from "../../../components/DialogShell";
 import EventClaims from "../../../components/EventClaims";
 
@@ -61,26 +62,6 @@ const paymentModeColor = (mode: string): string => {
     case "DEBIT_CARD": return "#42424a";
     case "UPI": return "#2a2a30";
     default: return "#82828c";
-  }
-};
-
-const phaseLabel = (p: string) => {
-  const map: Record<string, string> = {
-    IDEATION: "Ideation", PITCHING: "Pitching", BIDDING: "Bidding",
-    PREPARATION: "Preparation", ONGOING: "Ongoing", FINISHED: "Finished"
-  };
-  return map[p] ?? p;
-};
-
-const phaseColor = (p: string): string => {
-  const upper = (typeof p === "string" ? p : "").toUpperCase();
-  switch (upper) {
-    case "ONGOING": return "#ed3039";
-    case "PREPARATION": return "#42424a";
-    case "BIDDING": return "#5c5c66";
-    case "PITCHING": return "#82828c";
-    case "FINISHED": return "#0f0f12";
-    default: return "#b6b6bd";
   }
 };
 

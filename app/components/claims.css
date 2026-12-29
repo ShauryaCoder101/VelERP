@@ -55,6 +55,26 @@
   min-width: 124px;
 }
 
+/* Pending is already a red wash, so Rejected is filled instead: the two are told apart
+   without reading the word. */
+.status-pill.rejected {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--white);
+}
+
+.status-pill.rejected::before { background: var(--white); }
+
+/* Why it was sent back, and what to do about it, under the row it belongs to. */
+.claim-rejected-note {
+  display: block;
+  /* Its own line, not squeezed in beside the Edit and Delete buttons. */
+  flex-basis: 100%;
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
 /* ── The two views on the claims page ──────────────────────── */
 
 .claim-views {
@@ -261,6 +281,7 @@
 }
 
 .claim-kind-deleted,
+.claim-kind-rejected,
 .claim-kind-event {
   background: var(--red-wash);
   border-color: var(--red-rule);
@@ -444,15 +465,23 @@
   overflow-wrap: anywhere;
 }
 
-/* Four in a row or two by two, never three and one left over. */
+/* Five figures: all in a row, then two by two with the last one across the width, then one
+   under another — never a hole where a card should be. */
 .stats-grid.claim-stats {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 @media (max-width: 1000px) {
   .stats-grid.claim-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .claim-stats .stat-card:nth-child(odd) { border-left: none; }
   .claim-stats .stat-card:nth-child(n + 3) { border-top: 1px solid var(--rule); }
+  .claim-stats .stat-card:last-child { grid-column: 1 / -1; }
+}
+
+@media (max-width: 560px) {
+  .stats-grid.claim-stats { grid-template-columns: minmax(0, 1fr); }
+  .stats-grid.claim-stats .stat-card { border-left: none; }
+  .stats-grid.claim-stats .stat-card + .stat-card { border-top: 1px solid var(--rule); }
 }
 
 .claim-heading {

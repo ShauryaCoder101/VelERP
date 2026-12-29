@@ -2,88 +2,16 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { INTERNAL, type TaskOptions, type TaskPerson } from "../../lib/tasks";
+import { matches, useListPopover } from "./list-popover";
 import "./task-pickers.css";
 
 /* The event box and the people box, shared by the task page and the paste dialog.
- *
- * Both open their list in the top layer (popover, manual mode) rather than under
- * the field. The list has to be readable over a table that scrolls sideways and
- * inside a dialog that scrolls down; anything drawn in the flow gets cut off by
- * one or the other. The price of the top layer is that nothing moves the list
- * when the page moves, so it is placed from the trigger's rectangle and placed
- * again on every scroll and resize, flipping above the field when there is no
- * room below and closing once the field has scrolled out of sight.
+ * Both drop their list in the top layer; see list-popover.ts for why.
  *
  * Escape closes the list and nothing else: these are used inside dialogs, and a
  * first Escape that threw away the whole form would be worse than useless. */
 
 export type EventChoice = { eventId: string | null; eventLabel: string | null };
-
-const GAP = 4;
-const MAX_HEIGHT = 280;
-const MIN_WIDTH = 220;
-
-type Trigger = HTMLElement | null;
-
-function useListPopover(open: boolean, close: () => void) {
-  const trigger = useRef<Trigger>(null);
-  const list = useRef<HTMLDivElement>(null);
-
-  const place = useCallback(() => {
-    const anchor = trigger.current;
-    const box = list.current;
-    if (!anchor || !box) return;
-    const rect = anchor.getBoundingClientRect();
-    if (rect.bottom < 0 || rect.top > window.innerHeight) {
-      close();
-      return;
-    }
-    const below = window.innerHeight - rect.bottom - GAP;
-    const above = rect.top - GAP;
-    const flip = below < 180 && above > below;
-    const width = Math.max(rect.width, MIN_WIDTH);
-    box.style.width = `${width}px`;
-    box.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-    box.style.maxHeight = `${Math.max(120, Math.min(MAX_HEIGHT, flip ? above : below))}px`;
-    if (flip) {
-      box.style.top = "auto";
-      box.style.bottom = `${window.innerHeight - rect.top + GAP}px`;
-    } else {
-      box.style.bottom = "auto";
-      box.style.top = `${rect.bottom + GAP}px`;
-    }
-  }, [close]);
-
-  useEffect(() => {
-    const box = list.current;
-    if (!box || typeof box.showPopover !== "function") return;
-    const shown = box.matches(":popover-open");
-    if (open && !shown) {
-      box.showPopover();
-      place();
-    } else if (!open && shown) box.hidePopover();
-  }, [open, place]);
-
-  useEffect(() => {
-    if (!open) return;
-    const again = () => place();
-    window.addEventListener("scroll", again, { capture: true, passive: true });
-    window.addEventListener("resize", again);
-    return () => {
-      window.removeEventListener("scroll", again, { capture: true });
-      window.removeEventListener("resize", again);
-    };
-  }, [open, place]);
-
-  return { trigger, list, place };
-}
-
-/** Every word typed has to turn up somewhere in the name. */
-const matches = (name: string, query: string) => {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = name.toLowerCase();
-  return words.every((word) => hay.includes(word));
-};
 
 /* ── Event ────────────────────────────────────────────────── */
 
@@ -230,7 +158,7 @@ export function EventPicker({
           {options.length === 0 && <li className="tp-none">No event by that name</li>}
           {options.map((option, i) => (
             <li key={option.key}>
-              {i === firstFinished && firstFinished > -1 && <p className="tp-head">Finished</p>}
+              {i === firstFinished && firstFinished > -1 && <p className="tp-head">Finished or lost</p>}
               <button
                 type="button"
                 id={`${listId}-${i}`}

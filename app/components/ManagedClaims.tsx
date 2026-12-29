@@ -2,18 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  approvalOf,
   claimBucket,
   claimProblem,
   claimRef,
   claimsTotal,
   countedClaims,
+  decisionOf,
   rupees,
   stampDay,
   stampTime,
   wasEdited,
-  type ClaimRecord,
-  type ClaimStatus
+  type ClaimDecision,
+  type ClaimRecord
 } from "../../lib/claims";
 import { deletedLine } from "./ClaimsTable";
 import "./claims.css";
@@ -79,7 +79,7 @@ export function useManagedClaims(eventId?: string) {
     load();
   };
 
-  const setStatus = async (claim: ClaimRecord, status: ClaimStatus) => {
+  const setStatus = async (claim: ClaimRecord, status: ClaimDecision) => {
     const refuse = (why: string) => setRefused((prev) => ({ ...prev, [claim.id]: why }));
     setBusy((prev) => [...prev, claim.id]);
     refuse("");
@@ -107,30 +107,31 @@ export function useManagedClaims(eventId?: string) {
 
 type Managed = ReturnType<typeof useManagedClaims>;
 
-/** The Status cell of a claim its viewer can approve or set back. */
+/** The Status cell of a claim its viewer can approve, reject or set back. */
 export function ApprovalCell({ claim, managed }: { claim: ClaimRecord; managed: Managed }) {
   if (claim.deletedAt) return <span className="claim-deleted-by">{deletedLine(claim)}</span>;
-  const approval = approvalOf(claim);
+  const decided = decisionOf(claim);
   const refused = managed.refused[claim.id];
   return (
     <>
       <select
         className="input select claim-status"
-        value={claim.status}
+        value={claim.rejectedAt ? "REJECTED" : claim.status}
         /* A refresh on its way back would overwrite what is being saved. */
         disabled={managed.loading || managed.busy.includes(claim.id)}
         aria-label={`Status of claim ${claimRef(claim)}`}
         onChange={(event) => {
           managed.comeBack(event.target);
-          managed.setStatus(claim, event.target.value as ClaimStatus);
+          managed.setStatus(claim, event.target.value as ClaimDecision);
         }}
       >
         <option value="INACTIVE">Pending</option>
         <option value="ACTIVE">Approved</option>
+        <option value="REJECTED">Rejected</option>
       </select>
-      {approval ? (
+      {decided ? (
         <span className="cell-meta">
-          {approval.by ?? "Someone"}, {stampDay(approval.at)}
+          {decided.by ?? "Someone"}, {stampDay(decided.at)}
         </span>
       ) : null}
       {refused ? (
@@ -206,20 +207,23 @@ export function ClaimsLine({ managed, children }: { managed: Managed; children: 
   );
 }
 
-/** The four figures an accountant starts from. */
+/** The five figures an accountant starts from. */
 export function ClaimStats({ claims, failed }: { claims: ClaimRecord[] | null; failed: boolean }) {
   const of = (bucket: string) => (claims ?? []).filter((claim) => claimBucket(claim) === bucket);
   const pending = of("pending");
   const edited = pending.filter((claim) => wasEdited(claim.history));
   const approved = of("approved");
+  const rejected = of("rejected");
   const deleted = of("deleted");
-  /* Deleted claims are left out of every total elsewhere, so theirs is added up here. */
-  const deletedTotal = claimsTotal(deleted.map((claim) => ({ items: claim.items })));
+  /* Rejected and deleted claims are left out of every total elsewhere, so theirs are added
+     up here from the amounts alone. */
+  const sumOf = (list: ClaimRecord[]) => claimsTotal(list.map((claim) => ({ items: claim.items })));
   const cards = [
     { label: "To approve", total: claimsTotal(pending), count: pending.length },
     { label: "Edited, to approve", total: claimsTotal(edited), count: edited.length },
     { label: "Approved", total: claimsTotal(approved), count: approved.length },
-    { label: "Deleted", total: deletedTotal, count: deleted.length }
+    { label: "Rejected", total: sumOf(rejected), count: rejected.length },
+    { label: "Deleted", total: sumOf(deleted), count: deleted.length }
   ];
   return (
     <section className="stats-grid claim-stats">
@@ -244,11 +248,17 @@ export function ClaimStats({ claims, failed }: { claims: ClaimRecord[] | null; f
 
 export const expenses = (count: number) => `${count} expense${count === 1 ? "" : "s"}`;
 
-/** "3 expenses · ₹4,200 · 1 deleted" */
+/** "3 expenses · ₹4,200 · 1 rejected · 1 deleted" */
 export const summaryOf = (claims: ClaimRecord[]) => {
   const counted = countedClaims(claims);
-  const deleted = claims.length - counted.length;
-  return [expenses(counted.length), rupees(claimsTotal(counted)), deleted ? `${deleted} deleted` : ""]
+  const rejected = claims.filter((claim) => claimBucket(claim) === "rejected").length;
+  const deleted = claims.filter((claim) => claimBucket(claim) === "deleted").length;
+  return [
+    expenses(counted.length),
+    rupees(claimsTotal(counted)),
+    rejected ? `${rejected} rejected` : "",
+    deleted ? `${deleted} deleted` : ""
+  ]
     .filter(Boolean)
     .join(" · ");
 };

@@ -1,4 +1,5 @@
 import { prisma } from "../../../../lib/db";
+import { isOver } from "../../../../lib/event-phase";
 import { getRequestUser } from "../../../../lib/rbac-server";
 import { eventTitle, type TaskOptions } from "../../../../lib/tasks";
 
@@ -22,7 +23,7 @@ export async function GET(request: Request) {
     people: people
       .map((person) => ({ id: person.id, name: person.name.trim() }))
       .sort((a, b) => a.name.localeCompare(b.name)),
-    events: events.map((event) => ({ id: event.id, name: eventTitle(event), finished: event.phase === "FINISHED" }))
+    events: events.map((event) => ({ id: event.id, name: eventTitle(event), finished: isOver(event.phase) }))
   };
   return Response.json(body);
 }

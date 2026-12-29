@@ -18,6 +18,7 @@ export const CHANGE_LABELS: Record<ChangeKind, string> = {
   edited: "Edited",
   approved: "Approved",
   back: "Set back",
+  rejected: "Rejected",
   deleted: "Deleted",
   event: "Event deleted"
 };

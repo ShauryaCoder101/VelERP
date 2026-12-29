@@ -19,6 +19,7 @@ import {
 import { newClientId } from "../../lib/client-id";
 import { downloadCsv } from "../../lib/csv";
 import { useSubmitLock } from "../../lib/use-submit-lock";
+import SearchSelect from "./SearchSelect";
 import { EventPicker, PeoplePicker, type EventChoice } from "./TaskPickers";
 import TaskPasteDialog from "./TaskPasteDialog";
 import { OtherReasonDialog, TaskDetailDialog, niceDay, send } from "./TaskDialogs";
@@ -210,6 +211,20 @@ export default function TaskList({ start }: { start: TaskStart }) {
       .map(([key, name]) => ({ key, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [tasks]);
+
+  /* An event chosen on another day stays chosen, and stays named. */
+  const eventChoices = useMemo(() => {
+    const list = events.map((entry) => ({ value: entry.key, label: entry.name }));
+    if (eventKey && !list.some((entry) => entry.value === eventKey)) {
+      list.push({
+        value: eventKey,
+        label:
+          options?.events.find((entry) => entry.id === eventKey)?.name ??
+          (eventKey.startsWith("name:") ? eventKey.slice(5) : "This event")
+      });
+    }
+    return list;
+  }, [events, eventKey, options]);
 
   /* Everything except the status buttons, so those can count what is left for them. */
   const narrowed = useMemo(() => {
@@ -504,25 +519,15 @@ export default function TaskList({ start }: { start: TaskStart }) {
               </option>
             )}
           </select>
-          <select
-            className="input select"
+          <SearchSelect
+            label="Event"
+            noun="event"
+            placeholder="All events"
+            clearable
+            options={eventChoices}
             value={eventKey}
-            onChange={(change) => setEventKey(change.target.value)}
-            aria-label="Event"
-          >
-            <option value="">All events</option>
-            {events.map((entry) => (
-              <option key={entry.key} value={entry.key}>
-                {entry.name}
-              </option>
-            ))}
-            {eventKey && !events.some((entry) => entry.key === eventKey) && (
-              <option value={eventKey}>
-                {options?.events.find((entry) => entry.id === eventKey)?.name ??
-                  (eventKey.startsWith("name:") ? eventKey.slice(5) : "This event")}
-              </option>
-            )}
-          </select>
+            onChange={setEventKey}
+          />
           <button
             className="btn-outline hover-text"
             type="button"

@@ -41,6 +41,8 @@ enum Phase {
   PREPARATION
   ONGOING
   FINISHED
+  ON_HOLD
+  LOST
 }
 
 model User {
@@ -275,6 +277,10 @@ model ExpenseClaim {
   /// accountability, and leaves every total (lib/claims.ts).
   deletedAt   DateTime?
   deletedById String?
+  /// Rejected is Pending (status INACTIVE) with this set: the shared Status enum is also
+  /// users' and vendors', so it gets no value of its own. Approving, or setting the claim
+  /// back to Pending, clears it.
+  rejectedAt  DateTime?
 
   user        User                 @relation("ExpenseClaimUser", fields: [userId], references: [id])
   deletedBy   User?                @relation("ExpenseClaimDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)

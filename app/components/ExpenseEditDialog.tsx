@@ -16,6 +16,7 @@ import { useSubmitLock } from "../../lib/use-submit-lock";
 import { displayNameFromFileUrl } from "../../lib/uploadKey";
 import BillButtons from "./BillButtons";
 import { DiscardLine, useDialogShell } from "./DialogShell";
+import SearchSelect, { type SearchSelectOption } from "./SearchSelect";
 import "./claims.css";
 
 export type EventOption = { id: string; eventName: string; companyName: string };
@@ -95,9 +96,9 @@ export default function ExpenseEditDialog({
   /* The claim's own event stays on the list even once it is finished, so that saving an
      unrelated change does not quietly move the expense somewhere else. */
   const options = useMemo(() => {
-    const list = events.map((event) => ({ value: event.id, label: `${event.eventName} (${event.companyName})` }));
+    const list: SearchSelectOption[] = events.map((event) => ({ value: event.id, label: event.eventName, note: event.companyName }));
     if (claim.event && !list.some((option) => option.value === claim.event!.id)) {
-      list.unshift({ value: claim.event.id, label: `${claim.event.eventName} (${claim.event.companyName})` });
+      list.unshift({ value: claim.event.id, label: claim.event.eventName, note: claim.event.companyName });
     }
     if (!claim.eventId) {
       const stored = claim.items.find((item) => item.eventName.trim())?.eventName.trim();
@@ -222,25 +223,23 @@ export default function ExpenseEditDialog({
         <h3 id={titleId}>Edit this expense</h3>
         <p className="muted">
           Filed {stampDay(claim.submittedAt)}. Your approver will see exactly what you changed.
+          {claim.rejectedAt ? " This one was rejected, so saving a change sends it for approval again." : ""}
         </p>
 
         <label className="claim-field">
           <span className="auth-label">Event</span>
-          <select
-            className="input select"
+          <SearchSelect
+            label="Event"
+            noun="event"
+            placeholder="Select event"
+            options={options}
             value={eventId}
             disabled={busy}
-            onChange={(event) => {
-              setEventId(event.target.value);
+            onChange={(picked) => {
+              setEventId(picked);
               setError("");
             }}
-          >
-            {options.map((option) => (
-              <option key={option.value || "none"} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          />
         </label>
 
         {items.map((item, index) => (

@@ -9,7 +9,7 @@ export default async function AccountantClaimManagementPage({
   const { view, show } = await searchParams;
   const start = {
     view: (["people", "changes"].find((key) => key === view) ?? "claims") as View,
-    show: (["pending", "edited", "approved", "deleted"].find((key) => key === show) ?? "all") as Show
+    show: (["pending", "edited", "approved", "rejected", "deleted"].find((key) => key === show) ?? "all") as Show
   };
   return <ExpenseManagement key={JSON.stringify(start)} start={start} />;
 }

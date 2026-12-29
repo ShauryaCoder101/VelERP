@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { phaseLabel } from "../../../lib/event-phase";
 import type { EventItem } from "../../../lib/events";
 
 export default function EventUploadsPage() {
@@ -19,18 +20,7 @@ export default function EventUploadsPage() {
           eventName: eventItem.eventName,
           pocName: eventItem.pocName,
           pocPhone: eventItem.pocPhone,
-          phase:
-            eventItem.phase === "IDEATION"
-              ? "Ideation"
-              : eventItem.phase === "PITCHING"
-                ? "Pitching"
-                : eventItem.phase === "BIDDING"
-                  ? "Bidding"
-                  : eventItem.phase === "PREPARATION"
-                    ? "Preparation"
-                    : eventItem.phase === "ONGOING"
-                      ? "Ongoing"
-                      : "Finished",
+          phase: phaseLabel(eventItem.phase),
           fromDate: eventItem.fromDate.slice(0, 10),
           toDate: eventItem.toDate.slice(0, 10),
           vendorIds: (eventItem.vendors ?? []).map((ev: any) => ev.vendorId),

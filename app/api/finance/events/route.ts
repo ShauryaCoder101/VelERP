@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     return new Response("Forbidden", { status: 403 });
   }
 
-  const claimMoney = { status: true, items: { select: { amount: true } } } as const;
+  const claimMoney = { status: true, rejectedAt: true, items: { select: { amount: true } } } as const;
   const [events, eventless] = await Promise.all([
     prisma.event.findMany({
       select: {
@@ -28,6 +28,7 @@ export async function GET(request: Request) {
     prisma.expenseClaim.findMany({ where: { eventId: null, deletedAt: null }, select: claimMoney })
   ]);
 
+  /* claimsTotal leaves out rejected claims, so a rejected one is in neither figure. */
   const claimed = (claims: typeof eventless) => ({
     toApprove: claimsTotal(claims.filter((claim) => claim.status !== "ACTIVE")),
     approved: claimsTotal(claims.filter((claim) => claim.status === "ACTIVE"))

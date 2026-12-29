@@ -27,6 +27,7 @@ import {
 } from "../../../lib/media-upload";
 import { markAsDirectoryInput, readDataTransfer, readFileInput, type DroppedFile } from "../../../lib/file-drop";
 import FolderPicker from "../../components/FolderPicker";
+import SearchSelect from "../../components/SearchSelect";
 import "./upload.css";
 
 type EventOption = {
@@ -673,20 +674,16 @@ export default function PhotographerUploadPage() {
         ) : (
           <>
             <label className="auth-label" htmlFor="photo-event">Event</label>
-            <select
+            <SearchSelect
               id="photo-event"
-              className="input select"
+              label="Event"
+              noun="event"
+              placeholder="Choose an event"
+              options={events.map((e) => ({ value: e.id, label: e.eventName, note: e.companyName }))}
               value={eventId}
               disabled={busy || !loaded}
-              onChange={(e) => setEventId(e.target.value)}
-            >
-              <option value="">Choose an event</option>
-              {events.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.eventName} — {e.companyName}
-                </option>
-              ))}
-            </select>
+              onChange={setEventId}
+            />
             {selectedEvent && <span className="cell-meta">Filing under {selectedEvent.companyName}</span>}
 
             {/* Everything this firm sends lands inside its own folder; this

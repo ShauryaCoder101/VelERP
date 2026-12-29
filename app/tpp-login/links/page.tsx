@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import SearchSelect from "../../components/SearchSelect";
 /* The allowance strip and the "no events yet" card are the upload page's, and
    this page shows the same two things for the same reason. Imported rather than
    copied so the two can never disagree about what 1 TB looks like. */
@@ -286,23 +287,19 @@ export default function PhotographerLinksPage() {
         ) : (
           <>
             <label className="auth-label" htmlFor="link-event">Event</label>
-            <select
+            <SearchSelect
               id="link-event"
-              className="input select"
+              label="Event"
+              noun="event"
+              placeholder="Choose an event"
+              options={events.map((e) => ({ value: e.id, label: e.eventName, note: e.companyName }))}
               value={eventId}
               disabled={creating || !loaded}
-              onChange={(e) => {
-                setEventId(e.target.value);
+              onChange={(picked) => {
+                setEventId(picked);
                 setFresh(null);
               }}
-            >
-              <option value="">Choose an event</option>
-              {events.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.eventName} — {e.companyName}
-                </option>
-              ))}
-            </select>
+            />
 
             <label className="auth-label" htmlFor="link-label">Label (optional)</label>
             <input

@@ -11,6 +11,7 @@ import { normalizeRole } from "../../../../lib/rbac";
 import { isManagingDirector } from "../../../../lib/event-artifacts";
 import { decodeEventUploads } from "../../../../lib/event-uploads-wire";
 import { loadEventChoices, type EventChoices } from "../../../../lib/event-choices";
+import { EVENT_PHASES, phaseColor, phaseLabel } from "../../../../lib/event-phase";
 import { claimAmount, claimStatusLabel, claimsTotal, countedClaims } from "../../../../lib/claims";
 import "../../../components/claims.css";
 
@@ -34,6 +35,8 @@ type ClaimItem = {
   status: string;
   /* A deleted expense keeps its row, struck through, and leaves every count and total. */
   deletedAt: string | null;
+  /* A rejected one keeps its row too, and leaves every total: nobody is owed it. */
+  rejectedAt: string | null;
   createdAt: string;
   user: { id: string; name: string; designation: string };
   items: ExpenseItemRow[];
@@ -72,26 +75,6 @@ type EventDetail = {
      /api/events/:id/uploads instead, in a compact wire form. */
   claims: ClaimItem[];
   finances: any[];
-};
-
-const phaseLabel = (p: string) => {
-  const map: Record<string, string> = {
-    IDEATION: "Ideation", PITCHING: "Pitching", BIDDING: "Bidding",
-    PREPARATION: "Preparation", ONGOING: "Ongoing", FINISHED: "Finished"
-  };
-  return map[p] ?? p;
-};
-
-const phaseColor = (p: string): string => {
-  const upper = (typeof p === "string" ? p : "").toUpperCase();
-  switch (upper) {
-    case "ONGOING": return "#ed3039";
-    case "PREPARATION": return "#42424a";
-    case "BIDDING": return "#5c5c66";
-    case "PITCHING": return "#82828c";
-    case "FINISHED": return "#0f0f12";
-    default: return "#b6b6bd";
-  }
 };
 
 const fmt = (iso: string) => {
@@ -460,6 +443,8 @@ export default function EventDetailPage() {
 
   if (!ev) return <p style={{ padding: 32 }}>Event not found.</p>;
 
+  const rejectedClaims = ev.claims.filter((claim) => !claim.deletedAt && claim.rejectedAt).length;
+
   const phase = phaseLabel(ev.phase);
   const color = phaseColor(ev.phase);
   // Build finance data for all event vendors
@@ -520,7 +505,7 @@ export default function EventDetailPage() {
                 loadEvent();
               }}
             >
-              {["IDEATION", "PITCHING", "BIDDING", "PREPARATION", "ONGOING", "FINISHED"].map((p) => (
+              {EVENT_PHASES.map((p) => (
                 <option key={p} value={p}>{phaseLabel(p)}</option>
               ))}
             </select>
@@ -737,7 +722,11 @@ export default function EventDetailPage() {
       <section className="panel" style={{ marginTop: 16 }}>
         <div className="panel-header claims-header">
           <h2>Expense Claims</h2>
-          <span className="muted">{countedClaims(ev.claims).length} claim{countedClaims(ev.claims).length !== 1 ? "s" : ""} · ₹{claimsTotal(ev.claims).toLocaleString("en-IN")}</span>
+          <span className="muted">
+            {countedClaims(ev.claims).length} claim{countedClaims(ev.claims).length !== 1 ? "s" : ""} · ₹{claimsTotal(ev.claims).toLocaleString("en-IN")}
+            {/* Their amounts are in the table below but not in this total. */}
+            {rejectedClaims ? ` · ${rejectedClaims} rejected, not counted` : ""}
+          </span>
         </div>
         <div className="panel-body">
           {ev.claims.length === 0 ? (
@@ -807,7 +796,7 @@ export default function EventDetailPage() {
                     {ev.claims.map((claim) => {
                       const total = claimAmount(claim);
                       const statusLabel = claimStatusLabel(claim);
-                      const statusClass = claim.status === "ACTIVE" ? "active" : "inactive";
+                      const statusClass = !claim.deletedAt && claim.rejectedAt ? "rejected" : claim.status === "ACTIVE" ? "active" : "inactive";
                       return (
                         <tr key={claim.id} className={claim.deletedAt ? "claim-deleted" : undefined}>
                           <td>

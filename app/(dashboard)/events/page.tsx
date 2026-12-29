@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useSubmitLock } from "../../../lib/use-submit-lock";
 import { newClientId } from "../../../lib/client-id";
 import { loadEventChoices, type EventChoices } from "../../../lib/event-choices";
+import { BOARD_PHASES, EVENT_PHASES, phaseColor, phaseLabel } from "../../../lib/event-phase";
+import EventSearch, { NoEventMatches, useEventSearch } from "../../components/EventSearch";
 import PickList from "../../components/PickList";
 
 type EventCard = {
@@ -24,16 +26,17 @@ type EventCard = {
   teamNames: string[];
 };
 
-const PHASE_ORDER = ["ONGOING", "PREPARATION", "BIDDING", "PITCHING", "IDEATION", "FINISHED"] as const;
-const PHASE_LABELS: Record<string, string> = {
-  ONGOING: "Ongoing", PREPARATION: "Preparation", BIDDING: "Bidding",
-  PITCHING: "Pitching", IDEATION: "Ideation", FINISHED: "Finished"
-};
-const PHASE_COLORS: Record<string, string> = {
-  ONGOING: "#ed3039", PREPARATION: "#42424a", BIDDING: "#5c5c66",
-  PITCHING: "#82828c", IDEATION: "#b6b6bd", FINISHED: "#0f0f12"
-};
-const ALL_PHASES = ["IDEATION", "PITCHING", "BIDDING", "PREPARATION", "ONGOING", "FINISHED"];
+/* Module level: it is a memo key for the search. The vendor, artist and team names are
+   already on the card here, so they are searchable too. */
+const wordsOf = (ev: EventCard) => [
+  ev.eventName,
+  ev.companyName,
+  ev.pocName,
+  phaseLabel(ev.phase),
+  ...ev.vendorNames,
+  ...ev.artistNames,
+  ...ev.teamNames
+];
 
 const fmt = (iso: string) => {
   try { return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" }); }
@@ -140,10 +143,12 @@ export default function EventsPage() {
       .finally(() => setPickersLoading(false));
   };
 
+  const search = useEventSearch(events, wordsOf);
+
   const grouped = useMemo(() => {
     const map: Record<string, EventCard[]> = {};
-    for (const p of PHASE_ORDER) map[p] = [];
-    for (const ev of events) {
+    for (const p of BOARD_PHASES) map[p] = [];
+    for (const ev of search.shown) {
       const key = ev.phase.toUpperCase();
       if (map[key]) map[key].push(ev);
       else {
@@ -152,7 +157,7 @@ export default function EventsPage() {
       }
     }
     return map;
-  }, [events]);
+  }, [search.shown]);
 
   const resetForm = () => {
     setForm({ companyName: "", eventName: "", pocName: "", pocPhone: "", phase: "IDEATION", fromDate: "", toDate: "", vendorIds: [], artistIds: [], teamMemberIds: [] });
@@ -205,6 +210,9 @@ export default function EventsPage() {
 
       setAddOpen(false);
       resetForm();
+      /* The new event is very unlikely to match whatever was being searched for, and it
+         must not be saved into thin air. */
+      search.clear();
     });
 
   const pickState = pickersLoaded ? "ready" : pickersLoading ? "loading" : "failed";
@@ -230,15 +238,19 @@ export default function EventsPage() {
         </>
       ) : (
         <>
-          {PHASE_ORDER.map((phase) => {
+          {events.length > 0 ? (
+            <EventSearch query={search.query} onChange={search.setQuery} shown={search.shown.length} total={search.total} />
+          ) : null}
+
+          {BOARD_PHASES.map((phase) => {
             const cards = grouped[phase];
             if (!cards || cards.length === 0) return null;
-            const color = PHASE_COLORS[phase] ?? "#ed3039";
+            const color = phaseColor(phase);
             return (
               <section key={phase} className="phase-section">
                 <div className="phase-section-header">
                   <span className="phase-section-dot" style={{ background: color }} />
-                  <h2>{PHASE_LABELS[phase] ?? phase}</h2>
+                  <h2>{phaseLabel(phase)}</h2>
                   <span className="muted">({cards.length})</span>
                 </div>
                 <div className="event-cards-grid">
@@ -250,7 +262,7 @@ export default function EventsPage() {
                       onClick={() => router.push(`/events/${ev.id}`)}
                     >
                       <div className="event-card-top">
-                        <span className="event-card-phase" style={{ background: `${color}18`, color }}>{PHASE_LABELS[ev.phase.toUpperCase()] ?? ev.phase}</span>
+                        <span className="event-card-phase" style={{ background: `${color}18`, color }}>{phaseLabel(ev.phase)}</span>
                         <span className="event-card-dates">{fmt(ev.fromDate)} – {fmt(ev.toDate)}</span>
                       </div>
                       <h3 className="event-card-title">{ev.eventName}</h3>
@@ -281,6 +293,8 @@ export default function EventsPage() {
               <div className="empty-state">No events yet. Click &quot;+ Add Event&quot; to create one.</div>
             </section>
           )}
+
+          {events.length > 0 && search.shown.length === 0 && <NoEventMatches onClear={search.clear} />}
         </>
       )}
 
@@ -308,7 +322,7 @@ export default function EventsPage() {
 
             <label className="auth-label">Phase</label>
             <select className="input select" value={form.phase} onChange={(e) => setForm((p) => ({ ...p, phase: e.target.value }))}>
-              {ALL_PHASES.map((p) => <option key={p} value={p}>{PHASE_LABELS[p]}</option>)}
+              {EVENT_PHASES.map((p) => <option key={p} value={p}>{phaseLabel(p)}</option>)}
             </select>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>

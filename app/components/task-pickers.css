@@ -100,3 +100,33 @@
 @media (pointer: coarse) {
   .tp-option { padding: 10px 8px; }
 }
+
+/* SearchSelect.tsx: the same list, on a box that keeps the arrow of a dropdown, and the
+   company name after each event name. */
+
+.ss-input { padding-right: 32px; text-overflow: ellipsis; }
+.ss-input-bad { border-color: var(--red); }
+
+/* A <select> was as wide as its longest event; a box in a table column has to be told. */
+td > .ss { min-width: 210px; }
+
+.ss-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-faint);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ss-clear:disabled { cursor: not-allowed; opacity: 0.45; }
+
+.ss-option { display: block; overflow-wrap: anywhere; }
+.ss-note { margin-left: 4px; color: var(--ink-faint); }

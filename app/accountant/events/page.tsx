@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { BOARD_PHASES, phaseColor, phaseLabel } from "../../../lib/event-phase";
+import EventSearch, { NoEventMatches, useEventSearch } from "../../components/EventSearch";
 
 type EventCard = {
   id: string;
@@ -15,15 +17,8 @@ type EventCard = {
   teamCount: number;
 };
 
-const PHASE_ORDER = ["ONGOING", "PREPARATION", "BIDDING", "PITCHING", "IDEATION", "FINISHED"] as const;
-const PHASE_LABELS: Record<string, string> = {
-  ONGOING: "Ongoing", PREPARATION: "Preparation", BIDDING: "Bidding",
-  PITCHING: "Pitching", IDEATION: "Ideation", FINISHED: "Finished"
-};
-const PHASE_COLORS: Record<string, string> = {
-  ONGOING: "#ed3039", PREPARATION: "#42424a", BIDDING: "#5c5c66",
-  PITCHING: "#82828c", IDEATION: "#b6b6bd", FINISHED: "#0f0f12"
-};
+/* Module level: it is a memo key for the search. */
+const wordsOf = (ev: EventCard) => [ev.eventName, ev.companyName, ev.pocName, phaseLabel(ev.phase)];
 
 const fmt = (iso: string) => {
   try { return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" }); }
@@ -90,15 +85,17 @@ export default function AccountantEventsPage() {
     load();
   }, [load]);
 
+  const search = useEventSearch(events, wordsOf);
+
   const grouped = useMemo(() => {
     const map: Record<string, EventCard[]> = {};
-    for (const p of PHASE_ORDER) map[p] = [];
-    for (const ev of events) {
+    for (const p of BOARD_PHASES) map[p] = [];
+    for (const ev of search.shown) {
       const key = ev.phase.toUpperCase();
       if (map[key]) map[key].push(ev);
     }
     return map;
-  }, [events]);
+  }, [search.shown]);
 
   return (
     <>
@@ -123,15 +120,19 @@ export default function AccountantEventsPage() {
         </div>
       ) : (
         <>
-          {PHASE_ORDER.map((phase) => {
+          {events.length > 0 ? (
+            <EventSearch query={search.query} onChange={search.setQuery} shown={search.shown.length} total={search.total} />
+          ) : null}
+
+          {BOARD_PHASES.map((phase) => {
             const cards = grouped[phase];
             if (!cards || cards.length === 0) return null;
-            const color = PHASE_COLORS[phase] ?? "#ed3039";
+            const color = phaseColor(phase);
             return (
               <section key={phase} className="phase-section">
                 <div className="phase-section-header">
                   <span className="phase-section-dot" style={{ background: color }} />
-                  <h2>{PHASE_LABELS[phase] ?? phase}</h2>
+                  <h2>{phaseLabel(phase)}</h2>
                   <span className="muted">({cards.length})</span>
                 </div>
                 <div className="event-cards-grid">
@@ -143,7 +144,7 @@ export default function AccountantEventsPage() {
                       onClick={() => router.push(`/accountant/events/${ev.id}`)}
                     >
                       <div className="event-card-top">
-                        <span className="event-card-phase" style={{ background: `${color}18`, color }}>{PHASE_LABELS[ev.phase.toUpperCase()] ?? ev.phase}</span>
+                        <span className="event-card-phase" style={{ background: `${color}18`, color }}>{phaseLabel(ev.phase)}</span>
                         <span className="event-card-dates">{fmt(ev.fromDate)} – {fmt(ev.toDate)}</span>
                       </div>
                       <h3 className="event-card-title">{ev.eventName}</h3>
@@ -165,6 +166,8 @@ export default function AccountantEventsPage() {
               <div className="empty-state">No events found.</div>
             </section>
           )}
+
+          {events.length > 0 && search.shown.length === 0 && <NoEventMatches onClear={search.clear} />}
         </>
       )}
     </>

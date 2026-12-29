@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BILL_ACCEPT,
   BILL_EXTENSIONS,
@@ -14,6 +14,7 @@ import { newClientId } from "../../lib/client-id";
 import { uploadClaimFile, type Uploaded } from "../../lib/claim-upload";
 import { useSubmitLock } from "../../lib/use-submit-lock";
 import MyExpenses from "./MyExpenses";
+import SearchSelect from "./SearchSelect";
 import type { EventOption } from "./ExpenseEditDialog";
 import "./claims.css";
 
@@ -435,15 +436,9 @@ export default function ExpenseClaims({ initialView }: { initialView: View }) {
   /* Exactly one of the two attached - a hint, never a block. */
   const onlyOneCombinedFile = mode === "combined" && Boolean(combined.sheet) !== Boolean(combined.zip);
 
-  const eventOptions = (
-    <>
-      <option value="">Select event</option>
-      {events.map((ev) => (
-        <option key={ev.id} value={ev.id}>
-          {ev.eventName} ({ev.companyName})
-        </option>
-      ))}
-    </>
+  const eventOptions = useMemo(
+    () => events.map((ev) => ({ value: ev.id, label: ev.eventName, note: ev.companyName })),
+    [events]
   );
 
   return (
@@ -451,7 +446,7 @@ export default function ExpenseClaims({ initialView }: { initialView: View }) {
       <section className="page-header">
         <div>
           <h1>Expense Claims</h1>
-          <p>File a claim for what you spent, and edit or delete it while it is still pending.</p>
+          <p>File a claim for what you spent, and edit or delete it until it is approved.</p>
         </div>
       </section>
 
@@ -576,14 +571,14 @@ export default function ExpenseClaims({ initialView }: { initialView: View }) {
                       <tr key={row.id}>
                         <td>{index + 1}</td>
                         <td>
-                          <select
-                            className="input select"
-                            aria-label={`Event for row ${index + 1}`}
+                          <SearchSelect
+                            label={`Event for row ${index + 1}`}
+                            placeholder="Select event"
+                            noun="event"
+                            options={eventOptions}
                             value={row.eventId}
-                            onChange={(ev) => handleRowChange(row.id, "eventId", ev.target.value)}
-                          >
-                            {eventOptions}
-                          </select>
+                            onChange={(eventId) => handleRowChange(row.id, "eventId", eventId)}
+                          />
                         </td>
                         <td>
                           <input
@@ -671,13 +666,14 @@ export default function ExpenseClaims({ initialView }: { initialView: View }) {
                 <div className="claim-combined-grid">
                   <label className="claim-field">
                     <span className="auth-label">Event</span>
-                    <select
-                      className="input select"
+                    <SearchSelect
+                      label="Event"
+                      placeholder="Select event"
+                      noun="event"
+                      options={eventOptions}
                       value={combined.eventId}
-                      onChange={(ev) => setCombined((prev) => ({ ...prev, eventId: ev.target.value }))}
-                    >
-                      {eventOptions}
-                    </select>
+                      onChange={(eventId) => setCombined((prev) => ({ ...prev, eventId }))}
+                    />
                   </label>
 
                   <label className="claim-field">

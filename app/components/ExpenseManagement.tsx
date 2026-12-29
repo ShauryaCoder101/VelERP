@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  approvalOf,
   claimAmount,
   claimBucket,
   claimChanges,
@@ -12,6 +11,7 @@ import {
   claimText,
   claimsTotal,
   countedClaims,
+  decisionOf,
   hasWords,
   rupees,
   stampTime,
@@ -25,11 +25,12 @@ import { dayInIndia } from "../../lib/tasks";
 import BillPreview from "./BillPreview";
 import ClaimChanges, { CHANGE_LABELS } from "./ClaimChanges";
 import ClaimsTable from "./ClaimsTable";
+import SearchSelect from "./SearchSelect";
 import { ApprovalCell, ClaimStats, ClaimsLine, ClaimsNotReady, RefreshLine, summaryOf, useManagedClaims } from "./ManagedClaims";
 import "./claims.css";
 
 export type View = "claims" | "people" | "changes";
-export type Show = "all" | "pending" | "edited" | "approved" | "deleted";
+export type Show = "all" | "pending" | "edited" | "approved" | "rejected" | "deleted";
 
 const VIEWS: { key: View; label: string }[] = [
   { key: "claims", label: "All expenses" },
@@ -42,10 +43,11 @@ const SHOWS: { key: Show; label: string }[] = [
   { key: "pending", label: "To approve" },
   { key: "edited", label: "Edited" },
   { key: "approved", label: "Approved" },
+  { key: "rejected", label: "Rejected" },
   { key: "deleted", label: "Deleted" }
 ];
 
-const KINDS = ["filed", "edited", "approved", "back", "deleted", "event"] as ChangeKind[];
+const KINDS = ["filed", "edited", "approved", "back", "rejected", "deleted", "event"] as ChangeKind[];
 
 const isShown = (claim: ClaimRecord, show: Show) =>
   show === "all" || (show === "edited" ? wasEdited(claim.history) : claimBucket(claim) === show);
@@ -59,9 +61,12 @@ const PAGE = 100;
 type Member = { id: string; name: string; email: string };
 
 const claimRows = (claims: ClaimRecord[]) => [
-  ["Claim", "Filed on", "Filed by", "Event", "Expense date", "Type", "Location", "Amount", "Deleted amount", "Status", "Approved by", "Approved on", "Deleted by", "Deleted on", "Bills", "Times edited"],
+  ["Claim", "Filed on", "Filed by", "Event", "Expense date", "Type", "Location", "Amount", "Deleted amount", "Rejected amount", "Status", "Approved by", "Approved on", "Rejected by", "Rejected on", "Deleted by", "Deleted on", "Bills", "Times edited"],
   ...claims.flatMap((claim) => {
-    const approval = approvalOf(claim);
+    const decided = decisionOf(claim);
+    const bucket = claimBucket(claim);
+    const who = decided ? decided.by ?? "Someone" : "";
+    const when = decided ? dayInIndia(new Date(decided.at)) : "";
     const edits = claimChanges([claim]).filter((change) => change.kind === "edited").length;
     return claim.items.map((item) => [
       claimRef(claim),
@@ -71,12 +76,16 @@ const claimRows = (claims: ClaimRecord[]) => [
       item.date.slice(0, 10),
       item.type,
       item.location,
-      /* In a column of its own, so that adding up Amount gives what is really owed. */
-      claim.deletedAt ? "" : item.amount,
-      claim.deletedAt ? item.amount : "",
+      /* Deleted and rejected money each get a column of their own, so that adding up Amount
+         gives what is really owed. */
+      bucket === "deleted" || bucket === "rejected" ? "" : item.amount,
+      bucket === "deleted" ? item.amount : "",
+      bucket === "rejected" ? item.amount : "",
       claimStatusLabel(claim),
-      approval ? approval.by ?? "Someone" : "",
-      approval ? dayInIndia(new Date(approval.at)) : "",
+      bucket === "approved" ? who : "",
+      bucket === "approved" ? when : "",
+      bucket === "rejected" ? who : "",
+      bucket === "rejected" ? when : "",
       claim.deletedAt ? claim.deletedBy?.name.trim() || "Someone" : "",
       claim.deletedAt ? dayInIndia(new Date(claim.deletedAt)) : "",
       claim.attachments.length,
@@ -191,7 +200,7 @@ export default function ExpenseManagement({ start }: { start: { view: View; show
   }, [shown, members, filtered, show]);
 
   const unrecorded = useMemo(
-    () => inScope.filter((claim) => claimBucket(claim) === "approved" && !approvalOf(claim)).length,
+    () => inScope.filter((claim) => claimBucket(claim) === "approved" && !decisionOf(claim)).length,
     [inScope]
   );
 
@@ -341,14 +350,14 @@ export default function ExpenseManagement({ start }: { start: { view: View; show
               </label>
               <label>
                 <span>Event</span>
-                <select className="input select" value={filters.event} onChange={(event) => set({ event: event.target.value })}>
-                  <option value="">Any event</option>
-                  {events.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect
+                  value={filters.event}
+                  onChange={(value) => set({ event: value })}
+                  options={events.map((name) => ({ value: name, label: name }))}
+                  label="Event"
+                  placeholder="Any event"
+                  clearable
+                />
               </label>
               <label>
                 <span>{isLog ? "Changed from" : "Filed from"}</span>

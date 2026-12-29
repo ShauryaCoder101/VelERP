@@ -189,9 +189,10 @@ export async function GET(request: Request) {
       .catch(() => {});
   }
 
-  /* 2 — expense claims still awaiting approval. Accountants only. */
+  /* 2 — expense claims still awaiting approval. Accountants only. A rejected one is not:
+     it is back with whoever filed it. */
   const pendingClaims = await prisma.expenseClaim.findMany({
-    where: { status: "INACTIVE", deletedAt: null },
+    where: { status: "INACTIVE", deletedAt: null, rejectedAt: null },
     select: {
       id: true,
       submittedAt: true,
@@ -270,9 +271,11 @@ export async function GET(request: Request) {
     if (ok) sent.push(`deals:${email}`);
   }
 
-  /* 4 — events that finished a while ago with nothing uploaded. */
+  /* 4 — events that finished a while ago with nothing uploaded. One that was lost or put on
+     hold never took place, so there is nothing to upload. */
   const staleEvents = await prisma.event.findMany({
     where: {
+      phase: { notIn: ["ON_HOLD", "LOST"] },
       toDate: { lt: new Date(now.getTime() - 3 * DAY_MS), gt: new Date(now.getTime() - 30 * DAY_MS) },
       uploads: { none: {} }
     },

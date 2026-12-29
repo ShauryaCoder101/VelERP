@@ -9,8 +9,10 @@ import {
   claimStatusLabel,
   claimText,
   claimsTotal,
+  decisionOf,
   hasWords,
   rupees,
+  stampDay,
   type ClaimBucket,
   type ClaimRecord
 } from "../../lib/claims";
@@ -27,6 +29,7 @@ const PICKS: { key: Pick; label: string }[] = [
   { key: "all", label: "All" },
   { key: "pending", label: "Pending" },
   { key: "approved", label: "Approved" },
+  { key: "rejected", label: "Rejected" },
   { key: "deleted", label: "Deleted" }
 ];
 
@@ -126,7 +129,7 @@ export default function MyExpenses({ events, onFileOne }: { events: EventOption[
   const closePreview = useCallback(() => setPreviewUrl(null), []);
 
   const counts = useMemo(() => {
-    const tally: Record<Pick, number> = { all: 0, pending: 0, approved: 0, deleted: 0 };
+    const tally: Record<Pick, number> = { all: 0, pending: 0, approved: 0, rejected: 0, deleted: 0 };
     (claims ?? []).forEach((claim) => {
       tally.all += 1;
       tally[claimBucket(claim)] += 1;
@@ -216,14 +219,23 @@ export default function MyExpenses({ events, onFileOne }: { events: EventOption[
           <ClaimsTable
             claims={shown}
             onPreview={setPreviewUrl}
-            status={(claim) => (
-              <>
-                <span className={`status-pill ${claimBucket(claim) === "approved" ? "active" : "inactive"}`}>
-                  {claimStatusLabel(claim)}
-                </span>
-                {claim.deletedAt ? <span className="claim-deleted-by">{deletedLine(claim)}</span> : null}
-              </>
-            )}
+            status={(claim) => {
+              const bucket = claimBucket(claim);
+              const rejected = bucket === "rejected" ? decisionOf(claim) : null;
+              return (
+                <>
+                  <span className={`status-pill ${bucket === "approved" ? "active" : bucket === "rejected" ? "rejected" : "inactive"}`}>
+                    {claimStatusLabel(claim)}
+                  </span>
+                  {claim.deletedAt ? <span className="claim-deleted-by">{deletedLine(claim)}</span> : null}
+                  {bucket === "rejected" ? (
+                    <span className="claim-rejected-note">
+                      {rejected ? `Rejected by ${rejected.by ?? "Someone"}, ${stampDay(rejected.at)}` : "Rejected"}
+                    </span>
+                  ) : null}
+                </>
+              );
+            }}
             actions={(claim) => {
               const bucket = claimBucket(claim);
               if (bucket === "deleted") return null;
@@ -238,6 +250,9 @@ export default function MyExpenses({ events, onFileOne }: { events: EventOption[
                   <button className="btn-outline hover-text" type="button" onClick={() => setDeleting(claim.id)}>
                     Delete
                   </button>
+                  {bucket === "rejected" ? (
+                    <span className="claim-rejected-note">Editing it sends it for approval again.</span>
+                  ) : null}
                 </div>
               );
             }}

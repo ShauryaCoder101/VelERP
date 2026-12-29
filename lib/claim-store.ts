@@ -30,6 +30,7 @@ export const loadClaims = async (where: Prisma.ExpenseClaimWhereInput): Promise<
       submittedAt: claim.submittedAt.toISOString(),
       updatedAt: claim.updatedAt.toISOString(),
       deletedAt: claim.deletedAt?.toISOString() ?? null,
+      rejectedAt: claim.rejectedAt?.toISOString() ?? null,
       items: items.map(({ claimId, date, ...item }) => ({ ...item, date: date.toISOString() })),
       attachments: attachments.filter((a) => !a.removedAt).map(file),
       removedFiles: attachments.filter((a) => a.removedAt).map(file),

@@ -4,7 +4,7 @@ export type EventItem = {
   eventName: string;
   pocName: string;
   pocPhone: string;
-  phase: "Ideation" | "Pitching" | "Bidding" | "Preparation" | "Ongoing" | "Finished";
+  phase: string;
   fromDate: string;
   toDate: string;
   vendorIds: string[];

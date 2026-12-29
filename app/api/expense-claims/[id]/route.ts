@@ -1,6 +1,16 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../../lib/db";
-import { APPROVED, DELETED, MAX_CLAIM_FILES, SET_BACK, describeEdit, wasEdited } from "../../../../lib/claims";
+import {
+  APPROVED,
+  DELETED,
+  MAX_CLAIM_FILES,
+  REJECTED,
+  SENT_AGAIN,
+  SET_BACK,
+  describeEdit,
+  wasEdited,
+  type ClaimDecision
+} from "../../../../lib/claims";
 import { loadClaims, lockClaim, readAmountAndDate, readFiles, recordClaimChange } from "../../../../lib/claim-store";
 import { getRequestUser, requireMinLevel } from "../../../../lib/rbac-server";
 import { displayNameFromFileUrl } from "../../../../lib/uploadKey";
@@ -48,25 +58,37 @@ export async function PATCH(request: Request, context: Context) {
 
   const { id } = await context.params;
   const body = await readBody(request);
-  const status = body?.status;
-  if (status !== "ACTIVE" && status !== "INACTIVE") return refuse(400, "Choose Pending or Approved.");
+  const decision: ClaimDecision = body?.status;
+  if (decision !== "ACTIVE" && decision !== "INACTIVE" && decision !== "REJECTED") {
+    return refuse(400, "Choose Pending, Approved or Rejected.");
+  }
 
   return change(id, async (tx) => {
     await lockClaim(tx, id);
     const claim = await tx.expenseClaim.findUnique({
       where: { id },
-      select: { status: true, updatedAt: true, deletedAt: true, updates: { select: { change: true } } }
+      select: { status: true, updatedAt: true, deletedAt: true, rejectedAt: true, updates: { select: { change: true } } }
     });
     if (!claim) throw new Refused(404, GONE);
-    if (claim.deletedAt) throw new Refused(409, "This expense was deleted, so it cannot be approved.");
-    if (claim.status === status) return;
+    if (claim.deletedAt) throw new Refused(409, "This expense was deleted, so its status cannot change.");
+    /* Rejected is stored as INACTIVE with a date, so the status alone does not say what the
+       claim is now: setting a rejected one back to Pending is a change, not a no-op. */
+    const now: ClaimDecision = claim.rejectedAt ? "REJECTED" : claim.status === "ACTIVE" ? "ACTIVE" : "INACTIVE";
+    if (now === decision) return;
     /* The approver must be approving the amount they saw. A page opened before claims could be
        edited does not say what it saw, so it may only approve one that never was. */
     const current = body!.seen === undefined ? !wasEdited(claim.updates) : body!.seen === claim.updatedAt.toISOString();
     if (!current) throw new Refused(409, STALE);
 
-    await tx.expenseClaim.update({ where: { id }, data: { status } });
-    await recordClaimChange(tx, { claimId: id, byId: userId, change: status === "ACTIVE" ? APPROVED : SET_BACK });
+    await tx.expenseClaim.update({
+      where: { id },
+      data: {
+        status: decision === "ACTIVE" ? "ACTIVE" : "INACTIVE",
+        rejectedAt: decision === "REJECTED" ? new Date() : null
+      }
+    });
+    const said = decision === "ACTIVE" ? APPROVED : decision === "REJECTED" ? REJECTED : SET_BACK;
+    await recordClaimChange(tx, { claimId: id, byId: userId, change: said });
   });
 }
 
@@ -151,9 +173,10 @@ export async function PUT(request: Request, context: Context) {
     }
     if (added.length) await tx.expenseAttachment.createMany({ data: added.map((file) => ({ claimId: id, ...file })) });
     /* Always written, even when only an item changed: updatedAt is what an approver's
-       screen is checked against. */
-    await tx.expenseClaim.update({ where: { id }, data: { eventId, updatedAt: new Date() } });
-    await recordClaimChange(tx, { claimId: id, byId: userId, change: words || `Event changed to ${eventTo}` });
+       screen is checked against. Correcting a rejected claim puts it back up for approval. */
+    await tx.expenseClaim.update({ where: { id }, data: { eventId, rejectedAt: null, updatedAt: new Date() } });
+    const said = words || `Event changed to ${eventTo}`;
+    await recordClaimChange(tx, { claimId: id, byId: userId, change: claim.rejectedAt ? said + SENT_AGAIN : said });
   });
 }
 

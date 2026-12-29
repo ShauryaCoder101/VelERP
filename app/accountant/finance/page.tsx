@@ -5,25 +5,18 @@ import Link from "next/link";
 import { claimDay, claimProblem, hasWords, rupees } from "../../../lib/claims";
 import { downloadCsv } from "../../../lib/csv";
 import { hasMoney, leftToPay, type EventMoney } from "../../../lib/event-money";
+import { phaseLabel } from "../../../lib/event-phase";
 import { dayInIndia } from "../../../lib/tasks";
 import "../../components/claims.css";
 
-type Pick = "all" | "running" | "finished";
+type Pick = "all" | "running" | "finished" | "lost";
 
 const PICKS: { key: Pick; label: string }[] = [
   { key: "all", label: "All" },
   { key: "running", label: "Not finished" },
-  { key: "finished", label: "Finished" }
+  { key: "finished", label: "Finished" },
+  { key: "lost", label: "Lost" }
 ];
-
-const PHASES: Record<string, string> = {
-  IDEATION: "Ideation",
-  PITCHING: "Pitching",
-  BIDDING: "Bidding",
-  PREPARATION: "Preparation",
-  ONGOING: "Ongoing",
-  FINISHED: "Finished"
-};
 
 const COLUMNS: { label: string; of: (event: EventMoney) => number }[] = [
   { label: "Expenses to approve", of: (event) => event.toApprove },
@@ -37,8 +30,9 @@ const COLUMNS: { label: string; of: (event: EventMoney) => number }[] = [
 
 const NOT_LOADED = "The figures could not be loaded.";
 
-const isPicked = (event: EventMoney, pick: Pick) =>
-  pick === "all" || (event.id !== null && (pick === "finished") === (event.phase === "FINISHED"));
+const standing = (phase: string): Pick => (phase === "FINISHED" ? "finished" : phase === "LOST" ? "lost" : "running");
+
+const isPicked = (event: EventMoney, pick: Pick) => pick === "all" || (event.id !== null && standing(event.phase) === pick);
 
 export default function FinancePage() {
   const [events, setEvents] = useState<EventMoney[] | null>(null);
@@ -70,7 +64,7 @@ export default function FinancePage() {
     [withMoney, query]
   );
   const shown = matching.filter((event) => isPicked(event, pick));
-  /* Neither finished nor running, so choosing one of those takes it out of the total. */
+  /* It has no phase, so choosing one takes it out of the total. */
   const leftOut = pick === "all" ? undefined : matching.find((event) => !event.id);
   const eventCount = shown.filter((event) => event.id).length;
   const empty = (events ?? []).filter((event) => event.id && !hasMoney(event)).length;
@@ -81,7 +75,7 @@ export default function FinancePage() {
       ...shown.map((event) => [
         event.eventName,
         event.companyName,
-        PHASES[event.phase] ?? event.phase,
+        phaseLabel(event.phase),
         event.toDate?.slice(0, 10) ?? "",
         ...COLUMNS.map((column) => column.of(event))
       ])
@@ -177,7 +171,7 @@ export default function FinancePage() {
                         )}
                         <span className="cell-meta">
                           {event.id && event.toDate
-                            ? `${event.companyName} · ${PHASES[event.phase] ?? event.phase} · ends ${claimDay(event.toDate)}`
+                            ? `${event.companyName} · ${phaseLabel(event.phase)} · ends ${claimDay(event.toDate)}`
                             : "Expenses filed without an event, or whose event was deleted"}
                         </span>
                       </td>
